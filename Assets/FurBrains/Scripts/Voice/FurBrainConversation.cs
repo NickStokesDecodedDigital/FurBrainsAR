@@ -89,6 +89,12 @@ namespace FurBrains
         [Tooltip("Give up waiting for the server's reply after this many seconds.")]
         float m_ReplyTimeout = 20f;
 
+        [Header("Face")]
+        [SerializeField]
+        [Tooltip("Blend shapes held while she's working out her reply: from the moment the child stops recording until " +
+                 "she starts speaking (see FurBrainMood for Ziara's shape names). Empty = no thinking face.")]
+        string[] m_ThinkingExpression = { "Contempt" };
+
         [Header("Lines")]
         [SerializeField]
         [Tooltip("Optional line when nothing was understood, e.g. \"Sorry, I didn't catch that.\"")]
@@ -109,6 +115,8 @@ namespace FurBrains
 
         readonly VoiceRecorder m_Recorder = new();
         FurBrainSpeech m_Speech;
+        FurBrainMood m_Mood;        // owns her face; null on a pet without one (then no thinking face)
+        bool m_Thinking;            // the thinking face is being held
         FlutterBridge m_Bridge;
         SpeechToText m_SpeechToText;
         TextToSpeech m_ActiveVoice; // m_Voice on the phone, m_EditorVoice in the Editor
@@ -132,6 +140,7 @@ namespace FurBrains
         void Awake()
         {
             m_Speech = GetComponent<FurBrainSpeech>(); // RequireComponent guarantees it's there
+            m_Mood = GetComponent<FurBrainMood>();
             // Scene objects: the pet is spawned at runtime, so look them up.
             m_Bridge = FindAnyObjectByType<FlutterBridge>();
             m_SpeechToText = new SpeechToText(FindAnyObjectByType<WhisperManager>(), m_WhisperThreads, m_WhisperMaxTokens,
@@ -223,6 +232,27 @@ namespace FurBrains
                     UpdateSpeaking();
                     break;
             }
+
+            UpdateThinkingFace();
+        }
+
+        /// <summary>
+        /// Holds the thinking face while she's working out a reply (recognising, waiting for the server, making the
+        /// voice clip) and lets go as soon as she speaks or the turn ends. Checked every frame from the state, so every
+        /// way a turn can end (reply, nothing heard, timeout, error) releases it without extra code in each place.
+        /// </summary>
+        void UpdateThinkingFace()
+        {
+            var thinking = m_State == State.Transcribing || m_State == State.WaitingForReply ||
+                           (m_State == State.Speaking && !m_ReplySaid);
+            if (thinking == m_Thinking || m_Mood == null || m_ThinkingExpression == null ||
+                m_ThinkingExpression.Length == 0)
+                return;
+            m_Thinking = thinking;
+            if (thinking)
+                m_Mood.Hold(m_ThinkingExpression);
+            else
+                m_Mood.ReleaseHold();
         }
 
         void OnHeard(string text)
@@ -317,6 +347,7 @@ namespace FurBrains
             if (m_Recorder.isRecording)
                 m_Recorder.End(out _, out _); // don't leave the microphone on (e.g. she's deleted mid-recording)
             m_State = State.Idle;
+            UpdateThinkingFace(); // let go of the thinking face too
         }
 
         // Testing aid (Play mode, on the spawned FurBrain): pretend the child said something, skipping the microphone
