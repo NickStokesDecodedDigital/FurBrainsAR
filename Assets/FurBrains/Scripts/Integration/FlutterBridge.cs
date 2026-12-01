@@ -14,12 +14,14 @@ namespace FurBrains
     /// <item><b>Unity → Flutter:</b> JSON like <c>{"type":"needs","coins":120,"food":0.3,"fun":0.75}</c>, sent with
     /// the plugin's <c>SendToFlutter.Send</c>. Every message carries the current coins and needs (food = hunger,
     /// fun = play, both 0..1). Types: "ready" once at start, "coins" when the balance changes, "needs" when food or
-    /// fun has changed by at least 1 % (and when the app is paused), "exit" when the player presses the exit button.
+    /// fun has changed by at least 1 % (and when the app is paused), "exit" when the player presses the exit button,
+    /// "ask" with a <c>text</c> field when the child has said something to the FurBrain (FurBrainConversation).
     /// </item>
     /// <item><b>Flutter → Unity:</b> Flutter calls e.g. <c>sendToUnity("FurBrains Game", "SetNeeds",
     /// '{"food":0.3,"fun":0.75}')</c>, which runs the public method of that name below. Unity finds it by name at
     /// runtime (like looking up a function pointer in a table by its string name), so these methods must stay
-    /// public, take one string, and keep their names.</item>
+    /// public, take one string, and keep their names. Methods: SetNeeds, AddCoins, and Reply / ReplyFailed (the
+    /// server's answer to an "ask").</item>
     /// </list>
     /// In the Editor, <c>SendToFlutter.Send</c> only logs to the Console. In a normal APK built straight from Unity
     /// (no Flutter app around it) the plugin's Java side is missing and the call throws, so the first failure switches
@@ -34,6 +36,11 @@ namespace FurBrains
         [SerializeField]
         [Tooltip("Found in the scene automatically if left empty.")]
         FurBrainNeeds m_Needs;
+
+        [SerializeField]
+        [Tooltip("Used to find the summoned FurBrain, whose FurBrainConversation receives the server's replies. " +
+                 "Found in the scene automatically if left empty.")]
+        FurBrainSummoner m_Summoner;
 
         // Change (as a 0..1 fraction) that triggers a "needs" message. The slow drain crosses it about every two
         // minutes; feeding and minigames cross it straight away.
@@ -58,6 +65,14 @@ namespace FurBrains
             public int coins;
             public float food;
             public float fun;
+            public string text; // only used by "ask" (what the child said); empty otherwise
+        }
+
+        /// <summary>What Flutter sends to <see cref="Reply"/>: the server's answer.</summary>
+        [Serializable]
+        class ReplyMessage
+        {
+            public string text;
         }
 
         /// <summary>What Flutter sends to <see cref="SetNeeds"/>: food and fun as 0..1.</summary>
@@ -75,6 +90,7 @@ namespace FurBrains
         {
             if (m_Wallet == null) m_Wallet = FindAnyObjectByType<PlayerWallet>();
             if (m_Needs == null) m_Needs = FindAnyObjectByType<FurBrainNeeds>();
+            if (m_Summoner == null) m_Summoner = FindAnyObjectByType<FurBrainSummoner>();
         }
 
         void OnEnable()
@@ -155,10 +171,57 @@ namespace FurBrains
             Send("exit");
         }
 
-        void Send(string type)
+        /// <summary>
+        /// Asks the FurBrains server (through the parent app) to reply to what the child said, as
+        /// <c>{"type":"ask","text":"…", …}</c>. The parent app answers by calling <see cref="Reply"/> or
+        /// <see cref="ReplyFailed"/>. Returns false when there's no Flutter app to ask.
+        /// </summary>
+        public bool Ask(string text) => Send("ask", text);
+
+        /// <summary>
+        /// Called from Flutter with the server's reply, as JSON <c>{"text":"…"}</c> (plain text also works). Passed on
+        /// to FurBrainConversation, which has Ziara say it.
+        /// </summary>
+        public void Reply(string json)
+        {
+            var text = json;
+            if (!string.IsNullOrEmpty(json) && json.TrimStart().StartsWith("{"))
+            {
+                try
+                {
+                    text = JsonUtility.FromJson<ReplyMessage>(json).text;
+                }
+                catch (Exception e)
+                {
+                    Debug.LogWarning($"[FurBrains] FlutterBridge.Reply: couldn't read \"{json}\" ({e.Message}).", this);
+                    text = "";
+                }
+            }
+            var conversation = SummonedConversation();
+            if (conversation != null)
+                conversation.OnReply(text);
+        }
+
+        /// <summary>Called from Flutter when it couldn't get a reply (no network, server error…), with a reason.</summary>
+        public void ReplyFailed(string reason)
+        {
+            var conversation = SummonedConversation();
+            if (conversation != null)
+                conversation.OnReplyFailed(reason);
+        }
+
+        // The summoned FurBrain's conversation (it lives on the pet), or null if no FurBrain is summoned.
+        FurBrainConversation SummonedConversation()
+        {
+            if (m_Summoner == null || m_Summoner.summoned == null)
+                return null;
+            return m_Summoner.summoned.GetComponent<FurBrainConversation>();
+        }
+
+        bool Send(string type, string text = "")
         {
             if (s_NoHost)
-                return;
+                return false;
 
             var message = new Message
             {
@@ -166,6 +229,7 @@ namespace FurBrains
                 coins = m_Wallet != null ? m_Wallet.coins : 0,
                 food = m_Needs != null ? m_Needs.hungerNormalized : 0f,
                 fun = m_Needs != null ? m_Needs.playNormalized : 0f,
+                text = text,
             };
             m_SentFood = message.food;
             m_SentFun = message.fun;
@@ -173,12 +237,14 @@ namespace FurBrains
             try
             {
                 SendToFlutter.Send(JsonUtility.ToJson(message));
+                return true;
             }
             catch (Exception e)
             {
                 // Not running inside a Flutter app (e.g. a normal APK build): stop trying.
                 s_NoHost = true;
                 Debug.Log($"[FurBrains] No Flutter host, messages to Flutter are off ({e.GetType().Name}).");
+                return false;
             }
         }
 

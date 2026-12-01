@@ -4885,6 +4885,9 @@ GameObject:
   - component: {fileID: 447233206007820018}
   - component: {fileID: 1071669500982750291}
   - component: {fileID: 4817092826347437395}
+  - component: {fileID: 199535913784384339}
+  - component: {fileID: 818728276725869299}
+  - component: {fileID: 4238468180445786375}
   m_Layer: 0
   m_Name: ZiaraPet
   m_TagString: Untagged
@@ -5085,7 +5088,7 @@ MonoBehaviour:
   m_PlaySummonAnimation: 1
   m_MaxTapDuration: 0.35
   m_TapCooldown: 0.5
-  m_TapVoiceLine: {fileID: 8300000, guid: 08a27f9bde7897f41a066976c8a5c793, type: 3}
+  m_TapVoiceLine: {fileID: 0}
   m_FeedCooldown: 0.5
   m_FacePlayer: 1
   m_TurnSpeed: 45
@@ -5260,6 +5263,55 @@ MonoBehaviour:
   m_CommentBelow: 0.3
   m_CommentCooldown: 10
   m_CommentPause: 2
+--- !u!114 &199535913784384339
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1596680960204291625}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c6c4e59a716055c4080dc2a9add4df78, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::FurBrains.AndroidTextToSpeech
+  m_Pitch: 1.4
+  m_SpeechRate: 0.9
+  m_Timeout: 8
+--- !u!114 &818728276725869299
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1596680960204291625}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 98e0a0ad5f751da44877f2e74487b309, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::FurBrains.TestClipTextToSpeech
+  m_Clip: {fileID: 8300000, guid: 35a1e0d635015684789222371d8db0b2, type: 3}
+--- !u!114 &4238468180445786375
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1596680960204291625}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7770b63c7b1d4e9409525512d706ced5, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::FurBrains.FurBrainConversation
+  m_Voice: {fileID: 199535913784384339}
+  m_EditorVoice: {fileID: 818728276725869299}
+  m_MaxRecordSeconds: 10
+  m_MinRecordSeconds: 0.4
+  m_ReplyTimeout: 20
+  m_DidntCatchThat: {fileID: 0}
+  m_NoReply: {fileID: 0}
+  m_LastHeard: 
+  m_LastReply: 
 --- !u!1001 &4884615469490806584
 PrefabInstance:
   m_ObjectHideFlags: 0

@@ -2,6 +2,7 @@
   "dependencies": {
     "com.learntoflutter.flutter_embed_unity_6000_0": "https://github.com/learntoflutter/flutter_embed_unity.git?path=example_unity_6000_0_project/Assets/FlutterEmbed#v2.0.0",
     "com.unity.feature.development": "1.0.2",
+    "com.whisper.unity": "https://github.com/Macoron/whisper.unity.git?path=/Packages/com.whisper.unity#1.4.0",
     "com.unity.ide.rider": "3.1.0",
     "com.unity.inputsystem": "1.20.1",
     "com.unity.learn.iet-framework": "6.0.2",

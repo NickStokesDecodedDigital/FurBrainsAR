@@ -59,6 +59,7 @@ namespace FurBrains
         FurBrainNeeds m_Needs;
         MinigameRunner m_Runner;
         UnityEngine.XR.Templates.AR.ARTemplateMenuManager m_MenuManager; // owns the food menu
+        FurBrainConversation m_Conversation; // the child talking to her
         float m_HelloTime = -1f; // when to say the Hello line (Time.time); -1 = not waiting to
         float m_NextCommentTime; // Time.time from which a comment may be said
 
@@ -71,6 +72,7 @@ namespace FurBrains
             m_Runner = FindAnyObjectByType<MinigameRunner>();
             // Include inactive objects, as PopupMenu does, in case the menu manager's object is switched off.
             m_MenuManager = FindAnyObjectByType<UnityEngine.XR.Templates.AR.ARTemplateMenuManager>(FindObjectsInactive.Include);
+            m_Conversation = GetComponent<FurBrainConversation>(); // on this pet too (null if not added)
         }
 
         void Start()
@@ -117,9 +119,10 @@ namespace FurBrains
             m_NextCommentTime = Time.time + m_CommentCooldown;
         }
 
-        /// <summary>Talking, hello still to come, in a minigame, or a menu is open.</summary>
+        /// <summary>Talking, hello still to come, in a conversation, in a minigame, or a menu is open.</summary>
         bool IsBusy() =>
             m_Speech.isSpeaking ||
+            (m_Conversation != null && m_Conversation.isBusy) ||
             m_HelloTime >= 0f ||
             (m_Runner != null && m_Runner.isPlaying) ||
             (m_MenuManager != null && m_MenuManager.isFoodMenuShown) ||

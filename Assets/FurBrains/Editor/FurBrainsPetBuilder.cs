@@ -24,8 +24,8 @@ namespace FurBrains.EditorTools
     /// Ziara.prefab is <i>nested</i>, not copied, so rebuilding Ziara with the character builder flows through.
     /// Re-run this tool after changing it; it overwrites the generated assets in place (same GUIDs, so scene
     /// references such as the ObjectSpawner's prefab list stay valid). Inspector choices on the previous prefab's
-    /// FurBrainPet, FurBrainMood, FurBrainLookAt, FurBrainSpeech and FurBrainComment (animations, expressions, mood bands,
-    /// tilt, lip sync, comment lines) are carried over.
+    /// FurBrainPet, FurBrainMood, FurBrainLookAt, FurBrainSpeech, FurBrainComment, the voices and FurBrainConversation
+    /// (animations, expressions, mood bands, tilt, lip sync, comment lines, voice settings) are carried over.
     /// </remarks>
     public static class FurBrainsPetBuilder
     {
@@ -38,6 +38,8 @@ namespace FurBrains.EditorTools
         const string k_FurMaterialPath = "Assets/FurBrains/Models/Ziara/Materials/M_Ziara_Fur.mat";
         const string k_MaskPath = "Assets/FurBrains/Animation/FurBrainBody.mask";
         const string k_PetPrefabPath = "Assets/FurBrains/Prefabs/ZiaraPet.prefab";
+        // Default reply clip for the Editor voice (Test Clip Text To Speech) on a first build.
+        const string k_TestVoiceClip = "Assets/FurBrains/Audio/Voice/Test/Voice_Test.wav";
 
         // Height of the placed FurBrain in metres.
         const float k_TargetHeight = 0.6f;
@@ -246,6 +248,11 @@ namespace FurBrains.EditorTools
                 var speech = root.AddComponent<FurBrainSpeech>(); // voice lines + mouth moving with them
                 var pet = root.AddComponent<FurBrainPet>();
                 var comment = root.AddComponent<FurBrainComment>(); // "I'm hungry" / "let's play" when needs are low
+                // Talking to the FurBrain: her voices (on the phone, and a stand-in for the Editor) plus the
+                // conversation that records, recognises, asks the server and speaks the reply.
+                var androidVoice = root.AddComponent<AndroidTextToSpeech>();
+                var editorVoice = root.AddComponent<TestClipTextToSpeech>();
+                var conversation = root.AddComponent<FurBrainConversation>();
                 // Defaults for a first build...
                 pet.idleAnimation = idleClip;
                 pet.summonAnimation = actionClip;
@@ -257,7 +264,16 @@ namespace FurBrains.EditorTools
                 KeepSettings(previous, speech);
                 KeepSettings(previous, pet);
                 KeepSettings(previous, comment);
+                KeepSettings(previous, androidVoice);
+                KeepSettings(previous, editorVoice);
+                KeepSettings(previous, conversation);
                 pet.animator = animator; // always this build's Animator, never the old prefab's
+                // The voices are components of this new prefab, so always point the conversation at these ones
+                // (KeepSettings clears references into the old prefab).
+                conversation.voice = androidVoice;
+                conversation.editorVoice = editorVoice;
+                if (editorVoice.testClip == null)
+                    editorVoice.testClip = AssetDatabase.LoadAssetAtPath<AudioClip>(k_TestVoiceClip);
                 // The crumbs particle system is a child of the prefab, so a fresh build makes a fresh one.
                 pet.eatBurst = FurBrainsEatEffect.CreateEatBurst(root.transform, FurBrainsEatEffect.LoadOrCreateMaterial());
 
