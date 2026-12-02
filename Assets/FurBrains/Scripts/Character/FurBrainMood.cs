@@ -104,6 +104,17 @@ namespace FurBrains
         /// <summary>Stops holding a face; the mood takes over again.</summary>
         public void ReleaseHold() => m_HeldShapes = null;
 
+        /// <summary>
+        /// Stops holding a face only if the held face is still <paramref name="shapes"/>, the same array that was
+        /// passed to <see cref="Hold"/>. If someone else has held a face since (e.g. the food menu's), theirs is left
+        /// alone. "Same array" means the same object, compared like two C++ pointers, not two lists with equal names.
+        /// </summary>
+        public void ReleaseHold(string[] shapes)
+        {
+            if (ReferenceEquals(m_HeldShapes, shapes))
+                m_HeldShapes = null;
+        }
+
         void Update()
         {
             if (m_Face == null)

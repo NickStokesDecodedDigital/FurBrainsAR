@@ -18,9 +18,13 @@ namespace FurBrains
         const int k_Frequency = 16000;
 
         AudioClip m_Clip; // the clip being recorded into; null when not recording
+        int m_ReadPosition; // samples already handed out by TakeNewSamples
 
         /// <summary>True while recording.</summary>
         public bool isRecording => m_Clip != null;
+
+        /// <summary>The recording's sample rate (16 kHz unless the microphone can't do it).</summary>
+        public int frequency => m_Clip != null ? m_Clip.frequency : k_Frequency;
 
         /// <summary>True when the time limit has been reached (the microphone stopped by itself).</summary>
         public bool isFull => m_Clip != null && !Microphone.IsRecording(null);
@@ -32,7 +36,27 @@ namespace FurBrains
                 return false;
             // null = the default microphone; loop: false = stop when the clip is full instead of overwriting.
             m_Clip = Microphone.Start(null, false, Mathf.Max(1, maxSeconds), k_Frequency);
+            m_ReadPosition = 0;
             return m_Clip != null;
+        }
+
+        /// <summary>
+        /// The samples recorded since the last call (mono, -1..1), or null if there are none yet. Lets a streaming
+        /// recogniser work on the speech while the child is still talking.
+        /// </summary>
+        public float[] TakeNewSamples()
+        {
+            if (m_Clip == null)
+                return null;
+            // The clip doesn't loop, so the microphone's position only moves forward (and stops at the clip's end).
+            var position = Microphone.IsRecording(null) ? Microphone.GetPosition(null) : m_Clip.samples;
+            var count = position - m_ReadPosition;
+            if (count <= 0)
+                return null;
+            var samples = new float[count * m_Clip.channels];
+            m_Clip.GetData(samples, m_ReadPosition); // reads from that point in the clip
+            m_ReadPosition = position;
+            return samples;
         }
 
         /// <summary>

@@ -6,7 +6,7 @@ namespace FurBrains
     /// <summary>
     /// The talk button: tap to start recording, tap again to stop (FurBrainConversation.ToggleRecording). Shows the
     /// conversation's state by colour: normal when ready, red while recording, grey (and not tappable) while Ziara is
-    /// thinking or talking.
+    /// thinking or talking, a menu is open, or a minigame is running.
     /// </summary>
     /// <remarks>
     /// Like the rest of the HUD, it reads the state every frame rather than being told about changes. It hooks itself
@@ -82,18 +82,15 @@ namespace FurBrains
         {
             var conversation = Conversation();
             var state = conversation != null ? conversation.state : FurBrainConversation.State.Idle;
-            var canTap = conversation != null &&
-                         (state == FurBrainConversation.State.Idle || state == FurBrainConversation.State.Recording);
+            // Tappable while recording (to stop) or when a new recording can start (not while a menu is open, a game
+            // is running, or a cancelled recognition is still finishing).
+            var recording = state == FurBrainConversation.State.Recording;
+            var canTap = conversation != null && (recording || conversation.canRecord);
             if (m_Button.interactable != canTap)
                 m_Button.interactable = canTap;
 
             if (m_Tint != null)
-                m_Tint.color = state switch
-                {
-                    FurBrainConversation.State.Idle => m_ReadyColor,
-                    FurBrainConversation.State.Recording => m_RecordingColor,
-                    _ => m_BusyColor,
-                };
+                m_Tint.color = recording ? m_RecordingColor : canTap ? m_ReadyColor : m_BusyColor;
         }
     }
 }

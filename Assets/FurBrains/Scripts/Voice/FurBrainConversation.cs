@@ -25,8 +25,10 @@ namespace FurBrains
     /// Idle ─tap→ Recording ─tap (or time limit)→ Transcribing ─text→ WaitingForReply ─reply→ Speaking ─done→ Idle
     /// </code>
     /// <list type="bullet">
-    /// <item><b>Recording:</b> VoiceRecorder (microphone into memory only).</item>
-    /// <item><b>Transcribing:</b> SpeechToText (Whisper, on the phone). Nothing understood → the optional
+    /// <item><b>Recording:</b> VoiceRecorder (microphone into memory only); the newest samples are also fed to the
+    /// speech recogniser every frame (sherpa-onnx works on them straight away; Whisper waits for the whole clip).</item>
+    /// <item><b>Transcribing:</b> a <see cref="SpeechRecognizer"/> (sherpa-onnx or Whisper, picked by
+    /// <c>Recognizer</c>; both on the phone) finishes the text. Nothing understood → the optional
     /// <c>Didn't Catch That</c> line, back to Idle.</item>
     /// <item><b>WaitingForReply:</b> FlutterBridge.Ask sends <c>{"type":"ask","text":…}</c>; the parent app asks the
     /// server and calls back FlutterBridge.Reply → <see cref="OnReply"/>. Without a parent app (Editor, plain APK) a
@@ -52,7 +54,30 @@ namespace FurBrains
                  "(e.g. this pet's Test Clip Text To Speech component).")]
         TextToSpeech m_EditorVoice;
 
+        /// <summary>Which speech recogniser to use.</summary>
+        public enum Recognizer
+        {
+            /// <summary>sherpa-onnx with a streaming Zipformer: works while the child talks.</summary>
+            Sherpa,
+            /// <summary>whisper.unity: record, then recognise the whole clip.</summary>
+            Whisper,
+        }
+
         [Header("Speech to text")]
+        [SerializeField]
+        [Tooltip("Sherpa: sherpa-onnx streaming Zipformer, recognises while the child talks (needs the model in " +
+                 "StreamingAssets/Sherpa). Whisper: whisper.unity, recognises after the stop tap (needs the scene's " +
+                 "Whisper Manager). Read when the FurBrain is summoned.")]
+        Recognizer m_Recognizer = Recognizer.Sherpa;
+
+        [SerializeField]
+        [Tooltip("Sherpa: the model's folder inside StreamingAssets.")]
+        string m_SherpaModelFolder = "Sherpa/streaming-zipformer-en-20M";
+
+        [SerializeField, Range(1, 4)]
+        [Tooltip("Sherpa: processor threads it may use. 1–2 leaves cores free for AR (the same lesson as Whisper).")]
+        int m_SherpaThreads = 2;
+
         [SerializeField, Range(1, 8)]
         [Tooltip("Processor threads Whisper may use. Its default is 4, but on a phone AR tracking and rendering need " +
                  "cores too, and Whisper's threads then wait on each other (one Galaxy S7 test swung from 2 s to 60 s). " +
@@ -118,7 +143,9 @@ namespace FurBrains
         FurBrainMood m_Mood;        // owns her face; null on a pet without one (then no thinking face)
         bool m_Thinking;            // the thinking face is being held
         FlutterBridge m_Bridge;
-        SpeechToText m_SpeechToText;
+        MinigameRunner m_Runner;    // a game starting cancels the conversation
+        UnityEngine.XR.Templates.AR.ARTemplateMenuManager m_MenuManager; // owns the food menu
+        SpeechRecognizer m_SpeechToText; // Sherpa or Whisper, chosen in Awake
         TextToSpeech m_ActiveVoice; // m_Voice on the phone, m_EditorVoice in the Editor
         State m_State = State.Idle;
         float m_ReplyDeadline;      // Time.time at which we stop waiting for a reply
@@ -130,6 +157,12 @@ namespace FurBrains
 
         /// <summary>True during any part of a conversation turn (FurBrainComment stays quiet meanwhile).</summary>
         public bool isBusy => m_State != State.Idle;
+
+        /// <summary>
+        /// True when a new recording can start: idle, no menu open, no minigame running, and no cancelled recognition
+        /// still finishing in the background (Whisper shouldn't run two at once). The record button greys out otherwise.
+        /// </summary>
+        public bool canRecord => m_State == State.Idle && m_SpeechToText.isDone && !IsInterrupted();
 
         /// <summary>The voice used on the phone (the pet builder sets it).</summary>
         public TextToSpeech voice { get => m_Voice; set => m_Voice = value; }
@@ -143,8 +176,14 @@ namespace FurBrains
             m_Mood = GetComponent<FurBrainMood>();
             // Scene objects: the pet is spawned at runtime, so look them up.
             m_Bridge = FindAnyObjectByType<FlutterBridge>();
-            m_SpeechToText = new SpeechToText(FindAnyObjectByType<WhisperManager>(), m_WhisperThreads, m_WhisperMaxTokens,
-                                              m_MinAudioCtx, m_AudioCtxMargin);
+            m_Runner = FindAnyObjectByType<MinigameRunner>();
+            // Include inactive objects, as PopupMenu does, in case the menu manager's object is switched off.
+            m_MenuManager = FindAnyObjectByType<UnityEngine.XR.Templates.AR.ARTemplateMenuManager>(FindObjectsInactive.Include);
+            // Polymorphism: the rest of this class only uses the SpeechRecognizer base type, whichever one this is.
+            m_SpeechToText = m_Recognizer == Recognizer.Sherpa
+                ? new SherpaSpeechToText(m_SherpaModelFolder, m_SherpaThreads)
+                : new WhisperSpeechToText(FindAnyObjectByType<WhisperManager>(), m_WhisperThreads, m_WhisperMaxTokens,
+                                          m_MinAudioCtx, m_AudioCtxMargin);
             m_ActiveVoice = Application.isEditor && m_EditorVoice != null ? m_EditorVoice : m_Voice;
         }
 
@@ -162,15 +201,11 @@ namespace FurBrains
 
         void StartRecording()
         {
-            if (!m_SpeechToText.isAvailable)
+            if (!canRecord)
+                return; // a menu is open, a game is running, or the last recognition is still finishing
+            if (!m_SpeechToText.isAvailable || !m_SpeechToText.isReady)
             {
-                Debug.LogWarning("[FurBrains] No WhisperManager in the scene, so speech can't be recognised.", this);
-                return;
-            }
-            if (!m_SpeechToText.isReady)
-            {
-                Debug.LogWarning("[FurBrains] The Whisper speech model didn't load. Check WhisperManager's Model Path " +
-                                 $"(\"{m_SpeechToText.modelPath}\") matches a file in Assets/StreamingAssets.", this);
+                Debug.LogWarning($"[FurBrains] Speech can't be recognised: {m_SpeechToText.notReadyReason}.", this);
                 return;
             }
 
@@ -189,28 +224,86 @@ namespace FurBrains
                 Debug.LogWarning("[FurBrains] No microphone found.", this);
                 return;
             }
+            m_SpeechToText.Begin();
             m_State = State.Recording;
+        }
+
+        // Hands the samples recorded since last time to the recogniser (a streaming one works on them straight away).
+        void FeedNewSamples()
+        {
+            if (!m_SpeechToText.wantsLiveSamples)
+                return; // Whisper: don't touch the microphone until the stop tap
+            var samples = m_Recorder.TakeNewSamples();
+            if (samples != null)
+                m_SpeechToText.Feed(samples, m_Recorder.frequency);
         }
 
         void FinishRecording()
         {
+            FeedNewSamples(); // the last moment before the tap
             var samples = m_Recorder.End(out var frequency, out var channels);
             var seconds = samples != null && frequency > 0 ? samples.Length / (float)(frequency * channels) : 0f;
+            LogRecording(samples, frequency, channels, seconds);
             if (seconds < m_MinRecordSeconds)
             {
+                m_SpeechToText.Cancel(); // too short to count (e.g. a double tap)
                 m_State = State.Idle;
                 return;
             }
-            m_SpeechToText.Begin(samples, frequency, channels);
-            m_StageStart = Time.realtimeSinceStartup;
+            m_SpeechToText.End(samples, frequency, channels);
+            m_StageStart = Time.realtimeSinceStartup; // time from the stop tap
             m_State = State.Transcribing;
+        }
+
+        /// <summary>
+        /// Testing aid: logs the recording's length, when speech starts, how long the silence after it lasts before the
+        /// stop tap, and its peak level. A long silent tail is a known trigger for Whisper repeating itself.
+        /// "Speech" here simply means louder than 2 % of full scale.
+        /// </summary>
+        void LogRecording(float[] samples, int frequency, int channels, float seconds)
+        {
+            if (samples == null || samples.Length == 0 || frequency <= 0)
+                return;
+            const float threshold = 0.02f;
+            var first = -1;
+            var last = -1;
+            var peak = 0f;
+            for (var i = 0; i < samples.Length; i++)
+            {
+                var level = Mathf.Abs(samples[i]);
+                if (level > peak)
+                    peak = level;
+                if (level > threshold)
+                {
+                    if (first < 0)
+                        first = i;
+                    last = i;
+                }
+            }
+            var perSecond = (float)(frequency * Mathf.Max(1, channels));
+            if (first < 0)
+            {
+                Debug.Log($"[FurBrains] Recorded {seconds:0.00} s: no speech found (peak {peak:0.000}).", this);
+                return;
+            }
+            Debug.Log($"[FurBrains] Recorded {seconds:0.00} s: speech from {first / perSecond:0.00} s, silent tail " +
+                      $"{(samples.Length - 1 - last) / perSecond:0.00} s, peak {peak:0.00}.", this);
         }
 
         void Update()
         {
+            // The recogniser may have background work to move along (loading its model, decoding), so every frame.
+            m_SpeechToText.Update();
+
+            // The child opened the food or minigame menu, or a game started (from the menu, Play Again, the parent
+            // app…): they've moved on, so drop the conversation rather than have her answer over it.
+            if (m_State != State.Idle && IsInterrupted())
+                Cancel();
+
             switch (m_State)
             {
                 case State.Recording:
+                    FeedNewSamples();
                     if (m_Recorder.isFull)
                         FinishRecording(); // time limit reached
                     break;
@@ -252,7 +345,7 @@ namespace FurBrains
             if (thinking)
                 m_Mood.Hold(m_ThinkingExpression);
             else
-                m_Mood.ReleaseHold();
+                m_Mood.ReleaseHold(m_ThinkingExpression); // only ours: never wipe the food menu's face
         }
 
         void OnHeard(string text)
@@ -264,8 +357,8 @@ namespace FurBrains
                 return;
             }
 
-            Debug.Log($"[FurBrains] Heard: \"{text}\" (speech to text took {Elapsed()}, audio ctx " +
-                      $"{m_SpeechToText.lastAudioCtx})", this);
+            Debug.Log($"[FurBrains] Heard: \"{text}\" (speech to text took {Elapsed()} after the tap, " +
+                      $"{m_SpeechToText.description})", this);
             m_StageStart = Time.realtimeSinceStartup; // now time the reply
             m_State = State.WaitingForReply;
             m_ReplyDeadline = Time.time + m_ReplyTimeout;
@@ -333,6 +426,32 @@ namespace FurBrains
         // Seconds since the current stage began, as text for the timing logs (e.g. "1.3 s"). Real time, so it's
         // accurate even if the game slowed down.
         string Elapsed() => $"{Time.realtimeSinceStartup - m_StageStart:0.0} s";
+
+        /// <summary>True while the food menu or minigame menu is open, or a minigame is running.</summary>
+        bool IsInterrupted() =>
+            (m_MenuManager != null && m_MenuManager.isFoodMenuShown) ||
+            PopupMenu.anyOpen || // the minigame menu
+            (m_Runner != null && m_Runner.isPlaying);
+
+        /// <summary>
+        /// Drops the current conversation turn, whatever stage it's at: a recording is stopped and thrown away, a
+        /// reply still on its way is ignored when it arrives (the state is no longer WaitingForReply), and if she's
+        /// talking she stops. A recognition already running finishes in the background and its result is ignored;
+        /// <see cref="canRecord"/> stays false until it has.
+        /// </summary>
+        public void Cancel()
+        {
+            if (m_State == State.Idle)
+                return;
+            Debug.Log($"[FurBrains] Conversation cancelled ({m_State}).", this);
+            if (m_Recorder.isRecording)
+                m_Recorder.End(out _, out _); // the samples are discarded: nothing was recognised or sent
+            if (m_State == State.Recording || m_State == State.Transcribing)
+                m_SpeechToText.Cancel(); // its text, if any, is thrown away
+            if (m_State == State.Speaking)
+                m_Speech.StopSpeaking();
+            m_State = State.Idle; // the thinking face is let go in UpdateThinkingFace
+        }
 
         // Says an optional line (if set) and goes back to Idle.
         void EndWithLine(AudioResource line)

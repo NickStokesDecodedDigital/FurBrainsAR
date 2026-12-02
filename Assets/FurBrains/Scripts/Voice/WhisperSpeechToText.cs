@@ -11,16 +11,17 @@ namespace FurBrains
     /// The audio never leaves the device.
     /// </summary>
     /// <remarks>
-    /// A plain C# class that FurBrainConversation owns. It wraps the package's <c>WhisperManager</c> component (on the
-    /// scene's FurBrains Game object, which loads the model file from StreamingAssets when the game starts), so the
-    /// rest of the game doesn't depend on Whisper and another recogniser could replace it here.
+    /// One of the two <see cref="SpeechRecognizer"/> kinds (the other is <see cref="SherpaSpeechToText"/>). It wraps the
+    /// package's <c>WhisperManager</c> component (on the scene's FurBrains Game object, which loads the model file from
+    /// StreamingAssets when the game starts). Whisper can't work on audio as it arrives, so <see cref="Feed"/> does
+    /// nothing and recognition starts at <see cref="End"/> with the whole recording.
     ///
-    /// Recognition takes a moment, so it runs in the background: <see cref="Begin"/> starts it and the conversation
-    /// checks <see cref="isDone"/> every frame, the same polling style as the game's timers. Whisper's
-    /// <c>GetTextAsync</c> returns a <c>Task</c>, which is .NET's handle to work finishing later (much like a C++
-    /// <c>std::future</c>); we only ever ask whether it has finished and read its result, never <c>await</c> it.
+    /// Recognition takes a moment, so it runs in the background and the conversation checks <see cref="isDone"/> every
+    /// frame, the same polling style as the game's timers. Whisper's <c>GetTextAsync</c> returns a <c>Task</c>, which
+    /// is .NET's handle to work finishing later (much like a C++ <c>std::future</c>); we only ever ask whether it has
+    /// finished and read its result, never <c>await</c> it.
     /// </remarks>
-    public class SpeechToText
+    public class WhisperSpeechToText : SpeechRecognizer
     {
         readonly WhisperManager m_Whisper;
         readonly int m_Threads;
@@ -52,7 +53,7 @@ namespace FurBrains
         /// (≈5 s) the tiny model starts repeating itself.</param>
         /// <param name="audioCtxMargin">Seconds added to the recording's length when sizing the window, so the
         /// end of the speech is never cut off.</param>
-        public SpeechToText(WhisperManager whisper, int threads, int maxTokens, int minAudioCtx, float audioCtxMargin)
+        public WhisperSpeechToText(WhisperManager whisper, int threads, int maxTokens, int minAudioCtx, float audioCtxMargin)
         {
             m_Whisper = whisper;
             m_Threads = Mathf.Max(1, threads);
@@ -65,22 +66,25 @@ namespace FurBrains
         public int lastAudioCtx { get; private set; }
 
         /// <summary>False when there's no WhisperManager in the scene.</summary>
-        public bool isAvailable => m_Whisper != null;
+        public override bool isAvailable => m_Whisper != null;
 
         /// <summary>
         /// True when the model is loaded, or still loading (recognition then waits for it). False if loading failed,
         /// usually because WhisperManager's Model Path doesn't match a file in StreamingAssets.
         /// </summary>
-        public bool isReady => m_Whisper != null && (m_Whisper.IsLoaded || m_Whisper.IsLoading);
+        public override bool isReady => m_Whisper != null && (m_Whisper.IsLoaded || m_Whisper.IsLoading);
 
-        /// <summary>WhisperManager's model path, for error messages.</summary>
-        public string modelPath => m_Whisper != null ? m_Whisper.ModelPath : "";
+        public override string notReadyReason =>
+            $"the Whisper speech model didn't load. Check WhisperManager's Model Path (\"{(m_Whisper != null ? m_Whisper.ModelPath : "")}\") " +
+            "matches a file in Assets/StreamingAssets";
+
+        public override string description => $"Whisper, audio ctx {lastAudioCtx}";
 
         /// <summary>True when the last recognition has finished (or none was started).</summary>
-        public bool isDone => m_Task == null || m_Task.IsCompleted;
+        public override bool isDone => m_Task == null || m_Task.IsCompleted;
 
-        /// <summary>Starts recognising the given samples.</summary>
-        public void Begin(float[] samples, int frequency, int channels)
+        /// <summary>Starts recognising the whole recording.</summary>
+        public override void End(float[] samples, int frequency, int channels)
         {
             ApplySettings();
             if (m_Whisper != null)
@@ -154,7 +158,7 @@ namespace FurBrains
         /// The recognised text, trimmed, once <see cref="isDone"/>. Empty if nothing was understood or recognition
         /// failed (e.g. the model file is missing, or the phone isn't 64-bit: whisper.unity is ARM64-only on Android).
         /// </summary>
-        public string result
+        public override string result
         {
             get
             {
