@@ -5305,14 +5305,18 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::FurBrains.FurBrainConversation
   m_Voice: {fileID: 199535913784384339}
   m_EditorVoice: {fileID: 818728276725869299}
-  m_Recognizer: 1
+  m_Recognizer: 2
   m_SherpaModelFolder: Sherpa/streaming-zipformer-en-20M
   m_SherpaThreads: 2
+  m_SherpaTailPadding: 0.4
+  m_SherpaBeamSearch: 1
+  m_SherpaBeamWidth: 4
+  m_MoonshineModelFolder: Sherpa/moonshine-tiny-en
   m_WhisperThreads: 2
   m_WhisperMaxTokens: 32
   m_MinAudioCtx: 256
   m_AudioCtxMargin: 1
-  m_MaxRecordSeconds: 10
+  m_MaxRecordSeconds: 15
   m_MinRecordSeconds: 0.4
   m_ReplyTimeout: 20
   m_ThinkingExpression:

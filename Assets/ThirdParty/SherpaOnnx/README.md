@@ -1,8 +1,10 @@
 # sherpa-onnx C# wrapper (v2.0.3)
 
 Copied from https://github.com/k2-fsa/sherpa-onnx/tree/v2.0.3/scripts/dotnet
-(Apache License 2.0, (c) Xiaomi Corporation). Only the files needed for streaming speech
-recognition (OnlineRecognizer) are included.
+(Apache License 2.0, (c) Xiaomi Corporation). Only the files needed for speech recognition
+are included: streaming (`Online*`, used with the streaming Zipformer) and whole-clip
+(`Offline*`, used with Moonshine; `OfflineModelConfig` holds every model family's config
+struct, so all of those files are needed even though only Moonshine is used).
 
 **One change for Unity (C# 9):** the config structs' parameterless constructors (a C# 10
 feature) were turned into a private `X(bool withDefaults)` constructor plus a public static

@@ -61,13 +61,16 @@ namespace FurBrains
             Sherpa,
             /// <summary>whisper.unity: record, then recognise the whole clip.</summary>
             Whisper,
+            /// <summary>sherpa-onnx with Moonshine tiny: record, then recognise the whole clip.</summary>
+            Moonshine,
         }
 
         [Header("Speech to text")]
         [SerializeField]
         [Tooltip("Sherpa: sherpa-onnx streaming Zipformer, recognises while the child talks (needs the model in " +
                  "StreamingAssets/Sherpa). Whisper: whisper.unity, recognises after the stop tap (needs the scene's " +
-                 "Whisper Manager). Read when the FurBrain is summoned.")]
+                 "Whisper Manager). Moonshine: sherpa-onnx with Moonshine tiny, recognises the whole clip after the " +
+                 "stop tap. Read when the FurBrain is summoned.")]
         Recognizer m_Recognizer = Recognizer.Sherpa;
 
         [SerializeField]
@@ -77,6 +80,24 @@ namespace FurBrains
         [SerializeField, Range(1, 4)]
         [Tooltip("Sherpa: processor threads it may use. 1–2 leaves cores free for AR (the same lesson as Whisper).")]
         int m_SherpaThreads = 2;
+
+        [SerializeField, Range(0f, 1.5f)]
+        [Tooltip("Sherpa: seconds of silence added after the recording. The streaming model only settles on a word once " +
+                 "it has heard a little after it, so without padding the last word (or a short phrase) can be lost.")]
+        float m_SherpaTailPadding = 0.66f;
+
+        [SerializeField]
+        [Tooltip("Sherpa: on = modified beam search (keeps several guesses and picks the best sentence, usually more " +
+                 "accurate, a little slower); off = greedy search (one guess). Read once per app run.")]
+        bool m_SherpaBeamSearch = true;
+
+        [SerializeField, Range(1, 8)]
+        [Tooltip("Sherpa beam search: how many guesses it keeps at once. More = slower, rarely better past 4.")]
+        int m_SherpaBeamWidth = 4;
+
+        [SerializeField]
+        [Tooltip("Moonshine: the model's folder inside StreamingAssets. Uses Sherpa Threads.")]
+        string m_MoonshineModelFolder = "Sherpa/moonshine-tiny-en";
 
         [SerializeField, Range(1, 8)]
         [Tooltip("Processor threads Whisper may use. Its default is 4, but on a phone AR tracking and rendering need " +
@@ -180,10 +201,20 @@ namespace FurBrains
             // Include inactive objects, as PopupMenu does, in case the menu manager's object is switched off.
             m_MenuManager = FindAnyObjectByType<UnityEngine.XR.Templates.AR.ARTemplateMenuManager>(FindObjectsInactive.Include);
             // Polymorphism: the rest of this class only uses the SpeechRecognizer base type, whichever one this is.
-            m_SpeechToText = m_Recognizer == Recognizer.Sherpa
-                ? new SherpaSpeechToText(m_SherpaModelFolder, m_SherpaThreads)
-                : new WhisperSpeechToText(FindAnyObjectByType<WhisperManager>(), m_WhisperThreads, m_WhisperMaxTokens,
-                                          m_MinAudioCtx, m_AudioCtxMargin);
+            switch (m_Recognizer)
+            {
+                case Recognizer.Sherpa:
+                    m_SpeechToText = new SherpaSpeechToText(m_SherpaModelFolder, m_SherpaThreads, m_SherpaTailPadding,
+                                                            m_SherpaBeamSearch, m_SherpaBeamWidth);
+                    break;
+                case Recognizer.Moonshine:
+                    m_SpeechToText = new MoonshineSpeechToText(m_MoonshineModelFolder, m_SherpaThreads);
+                    break;
+                default:
+                    m_SpeechToText = new WhisperSpeechToText(FindAnyObjectByType<WhisperManager>(), m_WhisperThreads,
+                                                             m_WhisperMaxTokens, m_MinAudioCtx, m_AudioCtxMargin);
+                    break;
+            }
             m_ActiveVoice = Application.isEditor && m_EditorVoice != null ? m_EditorVoice : m_Voice;
         }
 

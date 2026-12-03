@@ -1,10 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Threading.Tasks;
 using SherpaOnnx;
 using UnityEngine;
-using UnityEngine.Networking;
 
 namespace FurBrains
 {
@@ -23,10 +21,8 @@ namespace FurBrains
     /// and the text is read.
     ///
     /// <b>Loaded once per app run:</b> the model (~44 MB) and the recogniser live in <c>static</c> fields shared by
-    /// every summon, like the Android voice engine. On Android, StreamingAssets stay packed inside the app, but sherpa
-    /// needs real files, so the first run copies the model into the app's data folder (once; a marker file remembers
-    /// it). In the Editor it reads straight from StreamingAssets. Creating the recogniser takes a moment, so it also
-    /// runs on a background task.
+    /// every summon, like the Android voice engine. On Android the model is first copied out of the app package
+    /// (<see cref="ModelFolderCopy"/>, once). Creating the recogniser takes a moment, so it runs on a background task.
     ///
     /// The model was trained on adult read speech and answers in capitals without punctuation ("WHAT IS YOUR
     /// FAVOURITE FOOD"); <see cref="result"/> turns that into "What is your favourite food".
@@ -42,15 +38,17 @@ namespace FurBrains
         // Shared by every instance for the whole app run (see remarks).
         static Load s_Load = Load.NotStarted;
         static string s_LoadError = "";
-        static string s_ModelDir;          // folder sherpa reads the model files from
-        static int s_CopyIndex;            // next file to copy out of the app package (Android)
-        static UnityWebRequest s_Copy;     // the copy in progress
+        static ModelFolderCopy s_Files;    // gets the model files out of the app package (Android)
         static Task<OnlineRecognizer> s_LoadTask;
         static OnlineRecognizer s_Recognizer;
+        static bool s_BeamSearch;          // the decoding the shared recogniser was created with (first summon's
+        static int s_BeamWidth;            // settings: changing them later needs an app restart)
 
         readonly string m_ModelFolder;     // e.g. "Sherpa/streaming-zipformer-en-20M", inside StreamingAssets
         readonly int m_Threads;
-        readonly string m_DataPath;        // Application.persistentDataPath, read on the main thread
+        readonly float m_TailPadding;      // seconds of silence added after the recording
+        readonly bool m_BeamSearch;        // modified_beam_search instead of greedy_search
+        readonly int m_BeamWidth;          // guesses kept at once by the beam search
 
         // One recording.
         bool m_Active;                     // a recording is in progress or being finished
@@ -63,14 +61,21 @@ namespace FurBrains
         int m_Frequency = k_ModelSampleRate;
         readonly List<float> m_Pending = new(); // samples waiting to be handed to the stream
         string m_Text = "";
+        int m_FedSamples;                  // samples received this recording (testing aid: should match its length)
+        float m_BacklogAtTap;              // seconds of audio not yet handed to sherpa at the stop tap (testing aid)
 
         /// <param name="modelFolder">The model's folder inside StreamingAssets.</param>
         /// <param name="threads">Processor threads sherpa may use (1–2 leaves cores for AR, as with Whisper).</param>
-        public SherpaSpeechToText(string modelFolder, int threads)
+        /// <param name="tailPadding">Seconds of silence added after the recording, so the last word is recognised.</param>
+        /// <param name="beamSearch">True: modified beam search (keeps several guesses), false: greedy search (one).</param>
+        /// <param name="beamWidth">How many guesses the beam search keeps at once.</param>
+        public SherpaSpeechToText(string modelFolder, int threads, float tailPadding, bool beamSearch, int beamWidth)
         {
             m_ModelFolder = modelFolder;
             m_Threads = Mathf.Max(1, threads);
-            m_DataPath = Application.persistentDataPath;
+            m_TailPadding = Mathf.Max(0f, tailPadding);
+            m_BeamSearch = beamSearch;
+            m_BeamWidth = Mathf.Max(1, beamWidth);
             StartLoading(); // as early as possible, so the model is ready by the time the child talks
         }
 
@@ -80,7 +85,9 @@ namespace FurBrains
 
         public override string notReadyReason => $"sherpa-onnx couldn't load its model: {s_LoadError}";
 
-        public override string description => "sherpa-onnx streaming Zipformer";
+        public override string description =>
+            $"sherpa-onnx streaming Zipformer, {(s_BeamSearch ? $"beam search {s_BeamWidth}" : "greedy search")}, tail {m_TailPadding:0.##} s, " +
+            $"fed {m_FedSamples / (float)m_Frequency:0.00} s, behind {m_BacklogAtTap:0.00} s at the tap";
 
         public override bool wantsLiveSamples => true;
 
@@ -93,6 +100,7 @@ namespace FurBrains
             m_Active = true;
             m_Ended = m_Discard = m_InputFinished = m_Done = false;
             m_Pending.Clear();
+            m_FedSamples = 0;
             m_Text = "";
             // The stream is created in Update once the recogniser is ready (it may still be loading on the first turn;
             // the audio waits in m_Pending meanwhile).
@@ -104,13 +112,18 @@ namespace FurBrains
                 return;
             m_Frequency = frequency;
             m_Pending.AddRange(samples);
+            m_FedSamples += samples.Length;
         }
 
         public override void End(float[] allSamples, int frequency, int channels)
         {
             // The conversation has already fed every sample through Feed, so the whole recording isn't needed here.
-            if (m_Active)
-                m_Ended = true;
+            if (!m_Active)
+                return;
+            m_Ended = true;
+            // Testing aid: audio still queued because decoding hasn't kept up with the child talking. If this grows,
+            // the phone is decoding slower than real time and the wait after the tap grows with it.
+            m_BacklogAtTap = m_Pending.Count / (float)m_Frequency;
         }
 
         /// <summary>Drops this recording: whatever is running finishes quietly and its text is thrown away.</summary>
@@ -161,6 +174,11 @@ namespace FurBrains
             }
             if (m_Ended && !m_InputFinished)
             {
+                // Tail padding: a moment of silence after the last word. The streaming model only commits a word once
+                // it has heard a little audio after it, so without this the last word (or a whole short phrase) can
+                // be dropped. sherpa-onnx's own examples do the same.
+                if (!m_Discard && m_TailPadding > 0f)
+                    m_Stream.AcceptWaveform(k_ModelSampleRate, new float[Mathf.RoundToInt(m_TailPadding * k_ModelSampleRate)]);
                 m_Stream.InputFinished(); // decode everything that's left, including the tail
                 m_InputFinished = true;
             }
@@ -200,23 +218,8 @@ namespace FurBrains
         {
             if (s_Load != Load.NotStarted)
                 return;
-#if UNITY_ANDROID && !UNITY_EDITOR
-            // Copy the model out of the app package unless an earlier run already did (the marker names the folder,
-            // so a different model is copied again).
-            s_ModelDir = Path.Combine(m_DataPath, m_ModelFolder);
-            var marker = Path.Combine(s_ModelDir, "copied.txt");
-            if (File.Exists(marker))
-            {
-                StartCreatingRecognizer();
-                return;
-            }
-            Directory.CreateDirectory(s_ModelDir);
-            s_CopyIndex = 0;
+            s_Files = new ModelFolderCopy(m_ModelFolder, k_Files);
             s_Load = Load.Copying;
-#else
-            s_ModelDir = Path.Combine(Application.streamingAssetsPath, m_ModelFolder);
-            StartCreatingRecognizer();
-#endif
         }
 
         void UpdateLoading()
@@ -224,33 +227,13 @@ namespace FurBrains
             switch (s_Load)
             {
                 case Load.Copying:
-                    if (s_Copy == null)
-                    {
-                        if (s_CopyIndex >= k_Files.Length)
-                        {
-                            File.WriteAllText(Path.Combine(s_ModelDir, "copied.txt"), m_ModelFolder);
-                            StartCreatingRecognizer();
-                            break;
-                        }
-                        // On Android this path is inside the app package; UnityWebRequest can read it.
-                        var source = Path.Combine(Application.streamingAssetsPath, m_ModelFolder, k_Files[s_CopyIndex]);
-                        s_Copy = UnityWebRequest.Get(source);
-                        s_Copy.SendWebRequest();
-                    }
-                    else if (s_Copy.isDone)
-                    {
-                        if (s_Copy.result == UnityWebRequest.Result.Success)
-                        {
-                            File.WriteAllBytes(Path.Combine(s_ModelDir, k_Files[s_CopyIndex]), s_Copy.downloadHandler.data);
-                            s_CopyIndex++;
-                        }
-                        else
-                        {
-                            Fail($"couldn't copy {k_Files[s_CopyIndex]} out of the app ({s_Copy.error})");
-                        }
-                        s_Copy.Dispose();
-                        s_Copy = null;
-                    }
+                    s_Files.Update();
+                    if (!s_Files.isDone)
+                        break;
+                    if (s_Files.failed)
+                        Fail(s_Files.error);
+                    else
+                        StartCreatingRecognizer();
                     break;
 
                 case Load.Loading:
@@ -264,7 +247,8 @@ namespace FurBrains
                     {
                         s_Recognizer = s_LoadTask.Result;
                         s_Load = Load.Ready;
-                        Debug.Log($"[FurBrains] sherpa-onnx ready ({m_ModelFolder}, {m_Threads} thread(s)).");
+                        Debug.Log($"[FurBrains] sherpa-onnx ready ({m_ModelFolder}, {m_Threads} thread(s), " +
+                                  $"{(s_BeamSearch ? $"beam search {s_BeamWidth}" : "greedy search")}).");
                     }
                     s_LoadTask = null;
                     break;
@@ -273,27 +257,23 @@ namespace FurBrains
 
         void StartCreatingRecognizer()
         {
-            // The C# wrapper doesn't report a failed load (it would crash later), so check the files first.
-            foreach (var file in k_Files)
-            {
-                if (!File.Exists(Path.Combine(s_ModelDir, file)))
-                {
-                    Fail($"model file missing: {Path.Combine(s_ModelDir, file)}");
-                    return;
-                }
-            }
-
             var config = OnlineRecognizerConfig.Create(); // never "new": in C# 9 that gives empty settings
             config.FeatConfig.SampleRate = k_ModelSampleRate;
             config.FeatConfig.FeatureDim = 80;
-            config.ModelConfig.Transducer.Encoder = Path.Combine(s_ModelDir, k_Files[0]);
-            config.ModelConfig.Transducer.Decoder = Path.Combine(s_ModelDir, k_Files[1]);
-            config.ModelConfig.Transducer.Joiner = Path.Combine(s_ModelDir, k_Files[2]);
-            config.ModelConfig.Tokens = Path.Combine(s_ModelDir, k_Files[3]);
+            config.ModelConfig.Transducer.Encoder = s_Files.PathOf(k_Files[0]);
+            config.ModelConfig.Transducer.Decoder = s_Files.PathOf(k_Files[1]);
+            config.ModelConfig.Transducer.Joiner = s_Files.PathOf(k_Files[2]);
+            config.ModelConfig.Tokens = s_Files.PathOf(k_Files[3]);
             config.ModelConfig.NumThreads = m_Threads;
             config.ModelConfig.Provider = "cpu";
-            config.DecodingMethod = "greedy_search";
+            // Greedy search picks the single most likely word piece at each step. Modified beam search keeps the
+            // best few running guesses (MaxActivePaths) and picks the best whole sentence at the end, so an unclear
+            // first word can be corrected by what follows. A little slower, usually more accurate.
+            config.DecodingMethod = m_BeamSearch ? "modified_beam_search" : "greedy_search";
+            config.MaxActivePaths = m_BeamWidth;
             config.EnableEndpoint = 0; // tap-to-talk decides when the child has finished
+            s_BeamSearch = m_BeamSearch;
+            s_BeamWidth = m_BeamWidth;
 
             s_Load = Load.Loading;
             s_LoadTask = Task.Run(() => new OnlineRecognizer(config)); // loading the model takes a moment
