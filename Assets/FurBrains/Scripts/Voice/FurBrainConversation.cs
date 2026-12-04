@@ -75,7 +75,7 @@ namespace FurBrains
 
         [SerializeField]
         [Tooltip("Sherpa: the model's folder inside StreamingAssets.")]
-        string m_SherpaModelFolder = "Sherpa/streaming-zipformer-en-20M";
+        string m_SherpaModelFolder = "Sherpa/zipformer-en-20M";
 
         [SerializeField, Range(1, 4)]
         [Tooltip("Sherpa: processor threads it may use. 1–2 leaves cores free for AR (the same lesson as Whisper).")]

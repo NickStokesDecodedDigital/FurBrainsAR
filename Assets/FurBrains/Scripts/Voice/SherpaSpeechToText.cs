@@ -44,7 +44,7 @@ namespace FurBrains
         static bool s_BeamSearch;          // the decoding the shared recogniser was created with (first summon's
         static int s_BeamWidth;            // settings: changing them later needs an app restart)
 
-        readonly string m_ModelFolder;     // e.g. "Sherpa/streaming-zipformer-en-20M", inside StreamingAssets
+        readonly string m_ModelFolder;     // e.g. "Sherpa/zipformer-en-20M", inside StreamingAssets
         readonly int m_Threads;
         readonly float m_TailPadding;      // seconds of silence added after the recording
         readonly bool m_BeamSearch;        // modified_beam_search instead of greedy_search
@@ -86,7 +86,7 @@ namespace FurBrains
         public override string notReadyReason => $"sherpa-onnx couldn't load its model: {s_LoadError}";
 
         public override string description =>
-            $"sherpa-onnx streaming Zipformer, {(s_BeamSearch ? $"beam search {s_BeamWidth}" : "greedy search")}, tail {m_TailPadding:0.##} s, " +
+            $"sherpa-onnx {System.IO.Path.GetFileName(m_ModelFolder)}, {(s_BeamSearch ? $"beam search {s_BeamWidth}" : "greedy search")}, tail {m_TailPadding:0.##} s, " +
             $"fed {m_FedSamples / (float)m_Frequency:0.00} s, behind {m_BacklogAtTap:0.00} s at the tap";
 
         public override bool wantsLiveSamples => true;

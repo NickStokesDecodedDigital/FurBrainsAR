@@ -5306,8 +5306,8 @@ MonoBehaviour:
   m_Voice: {fileID: 199535913784384339}
   m_EditorVoice: {fileID: 818728276725869299}
   m_Recognizer: 2
-  m_SherpaModelFolder: Sherpa/streaming-zipformer-en-20M
-  m_SherpaThreads: 2
+  m_SherpaModelFolder: Sherpa/zipformer-en-20M
+  m_SherpaThreads: 3
   m_SherpaTailPadding: 0.4
   m_SherpaBeamSearch: 1
   m_SherpaBeamWidth: 4

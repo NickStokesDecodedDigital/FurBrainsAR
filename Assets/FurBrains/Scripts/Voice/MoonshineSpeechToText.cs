@@ -28,6 +28,9 @@ namespace FurBrains
         // Moonshine v2 needs only an encoder and a merged decoder (v1 needed four files).
         static readonly string[] k_Files = { "encoder_model.ort", "decoder_model_merged.ort", "tokens.txt" };
         const int k_ModelSampleRate = 16000;
+        const float k_SilenceLevel = 0.02f; // samples quieter than this count as silence when trimming
+        const float k_MarginBefore = 0.2f;  // seconds kept before the first loud sample
+        const float k_MarginAfter = 0.3f;   // seconds kept after the last loud sample
 
         enum Load { NotStarted, Copying, Loading, Ready, Failed }
 
@@ -48,7 +51,8 @@ namespace FurBrains
         bool m_Done = true;
         Task<string> m_Task;
         string m_Text = "";
-        float m_AudioSeconds;
+        float m_AudioSeconds;              // what Moonshine is given, after trimming
+        float m_RecordedSeconds;           // the whole recording, before trimming
 
         /// <param name="modelFolder">The model's folder inside StreamingAssets.</param>
         /// <param name="threads">Processor threads sherpa may use (1–2 leaves cores for AR).</param>
@@ -65,7 +69,8 @@ namespace FurBrains
 
         public override string notReadyReason => $"Moonshine couldn't load its model: {s_LoadError}";
 
-        public override string description => $"sherpa-onnx Moonshine tiny, {m_AudioSeconds:0.00} s of audio";
+        public override string description =>
+            $"sherpa-onnx Moonshine tiny, trimmed {m_RecordedSeconds:0.00} -> {m_AudioSeconds:0.00} s of audio";
 
         public override bool isDone => m_Done;
 
@@ -82,7 +87,9 @@ namespace FurBrains
             m_Discard = false;
             m_Text = "";
             m_Frequency = frequency;
-            m_Samples = ToMono(allSamples, channels);
+            var mono = ToMono(allSamples, channels);
+            m_Samples = TrimSilence(mono, frequency);
+            m_RecordedSeconds = mono.Length / (float)Mathf.Max(1, frequency);
             m_AudioSeconds = m_Samples.Length / (float)Mathf.Max(1, frequency);
             m_Done = false;
             // The decode starts in Update once the recogniser is ready (normally straight away).
@@ -138,6 +145,41 @@ namespace FurBrains
             });
         }
 
+        /// <summary>
+        /// Cuts the silence before the first and after the last loud sample, keeping a small margin each side. Only the
+        /// ends are trimmed; pauses between words stay. Moonshine's work grows with the length of the clip, and
+        /// recordings often start with 0.3–1 s of nothing while the child gets ready.
+        /// </summary>
+        /// <remarks>
+        /// "Loud" means above <see cref="k_SilenceLevel"/> (2 % of full scale, the level the recording log uses).
+        /// Quiet sounds such as the "t" and "s" in "testing" can sit below that, which is what the margins are for.
+        /// If nothing is that loud the clip is left as it is.
+        /// </remarks>
+        static float[] TrimSilence(float[] samples, int frequency)
+        {
+            var first = -1;
+            var last = -1;
+            for (var i = 0; i < samples.Length; i++)
+            {
+                if (Mathf.Abs(samples[i]) > k_SilenceLevel)
+                {
+                    if (first < 0)
+                        first = i;
+                    last = i;
+                }
+            }
+            if (first < 0)
+                return samples;
+
+            var start = Mathf.Max(0, first - Mathf.RoundToInt(k_MarginBefore * frequency));
+            var end = Mathf.Min(samples.Length, last + 1 + Mathf.RoundToInt(k_MarginAfter * frequency));
+            if (start == 0 && end == samples.Length)
+                return samples;
+            var trimmed = new float[end - start];
+            System.Array.Copy(samples, start, trimmed, 0, trimmed.Length); // like std::copy / memcpy
+            return trimmed;
+        }
+
         static float[] ToMono(float[] samples, int channels)
         {
             if (samples == null)
@@ -190,7 +232,7 @@ namespace FurBrains
                     {
                         s_Recognizer = s_LoadTask.Result;
                         s_Load = Load.Ready;
-                        Debug.Log($"[FurBrains] Moonshine ready ({m_ModelFolder}, {m_Threads} thread(s)).");
+                        Debug.Log($"[FurBrains] Moonshine ready and warmed up ({m_ModelFolder}, {m_Threads} thread(s)).");
                     }
                     s_LoadTask = null;
                     break;
@@ -209,7 +251,20 @@ namespace FurBrains
             config.ModelConfig.Provider = "cpu";
 
             s_Load = Load.Loading;
-            s_LoadTask = Task.Run(() => new OfflineRecognizer(config)); // loading the model takes a moment
+            // Load the model, then warm it up, both on a background task. The first decode after loading is slow
+            // (ONNX Runtime sets up its memory and prepares its calculations then: 1.2 s on the S7 for a phrase that
+            // later took 0.3 s), so decode half a second of silence once and throw the text away, like the Android
+            // voice's throwaway "Hi.". The child's first recording then runs at normal speed.
+            s_LoadTask = Task.Run(() =>
+            {
+                var recognizer = new OfflineRecognizer(config);
+                using (var stream = recognizer.CreateStream())
+                {
+                    stream.AcceptWaveform(k_ModelSampleRate, new float[k_ModelSampleRate / 2]); // zeros = silence
+                    recognizer.Decode(stream);
+                }
+                return recognizer;
+            });
         }
 
         static void Fail(string reason)
