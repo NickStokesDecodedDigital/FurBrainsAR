@@ -231,7 +231,7 @@ namespace FurBrains
             }
             var csvPath = Path.Combine(m_TestFolder, $"results_{m_Kind}_{time}.csv");
 
-            // The summary: word error rate overall and per age band.
+            // The summary: word accuracy overall and per age band.
             var summary = new StringBuilder();
             summary.Append($"{time}  {m_Kind} ({m_Recognizer.description})\n");
             summary.Append(SummaryLine("all clips", m_Rows));
@@ -268,8 +268,10 @@ namespace FurBrains
                 words += row.words;
                 seconds += row.seconds;
             }
-            var wer = words > 0 ? 100f * errors / words : 0f;
-            return $"  {label}: {wer:0.0} % words wrong ({errors} / {words} words, {rows.Count} clips), " +
+            // Word accuracy = 100 % minus the word error rate. A recogniser that adds lots of words (e.g. a repeating
+            // loop) can make more errors than there are words, so it stops at 0 %; the error count shows the rest.
+            var accuracy = words > 0 ? Mathf.Max(0f, 100f - 100f * errors / words) : 0f;
+            return $"  {label}: {accuracy:0.0} % word accuracy ({errors} errors / {words} words, {rows.Count} clips), " +
                    $"{seconds / rows.Count:0.00} s per clip on this PC\n";
         }
 

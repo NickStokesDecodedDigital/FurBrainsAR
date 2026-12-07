@@ -190,9 +190,10 @@ namespace FurBrains
             {
                 // Tail padding: a moment of silence after the last word. The streaming model only commits a word once
                 // it has heard a little audio after it, so without this the last word (or a whole short phrase) can
-                // be dropped. sherpa-onnx's own examples do the same.
+                // be dropped. sherpa-onnx's own examples do the same. Sent at the recording's own sample rate:
+                // sherpa-onnx stops the whole program (exit) if a stream's rate changes partway through.
                 if (!m_Discard && m_TailPadding > 0f)
-                    m_Stream.AcceptWaveform(k_ModelSampleRate, new float[Mathf.RoundToInt(m_TailPadding * k_ModelSampleRate)]);
+                    m_Stream.AcceptWaveform(m_Frequency, new float[Mathf.RoundToInt(m_TailPadding * m_Frequency)]);
                 m_Stream.InputFinished(); // decode everything that's left, including the tail
                 m_InputFinished = true;
             }
