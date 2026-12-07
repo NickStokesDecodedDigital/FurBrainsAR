@@ -20,8 +20,9 @@ namespace FurBrains
     /// <see cref="End"/> the stream is told no more audio is coming (<c>InputFinished</c>), the last bit is decoded,
     /// and the text is read.
     ///
-    /// <b>Loaded once per app run:</b> the model (~44 MB) and the recogniser live in <c>static</c> fields shared by
-    /// every summon, like the Android voice engine. On Android the model is first copied out of the app package
+    /// <b>Loaded once per app run:</b> each model folder's recogniser lives in a <c>static</c> dictionary shared by
+    /// every summon, like the Android voice engine (one entry per folder, so the speech test runner can compare the
+    /// small and large Zipformer in one Play session). On Android the model is first copied out of the app package
     /// (<see cref="ModelFolderCopy"/>, once). Creating the recogniser takes a moment, so it runs on a background task.
     ///
     /// The model was trained on adult read speech and answers in capitals without punctuation ("WHAT IS YOUR
@@ -35,14 +36,22 @@ namespace FurBrains
 
         enum Load { NotStarted, Copying, Loading, Ready, Failed }
 
-        // Shared by every instance for the whole app run (see remarks).
-        static Load s_Load = Load.NotStarted;
-        static string s_LoadError = "";
-        static ModelFolderCopy s_Files;    // gets the model files out of the app package (Android)
-        static Task<OnlineRecognizer> s_LoadTask;
-        static OnlineRecognizer s_Recognizer;
-        static bool s_BeamSearch;          // the decoding the shared recogniser was created with (first summon's
-        static int s_BeamWidth;            // settings: changing them later needs an app restart)
+        // One loaded model (plain data, like a C++ struct). Shared by every instance using the same folder for the whole
+        // app run (see remarks).
+        class LoadedModel
+        {
+            public Load load = Load.NotStarted;
+            public string loadError = "";
+            public ModelFolderCopy files;          // gets the model files out of the app package (Android)
+            public Task<OnlineRecognizer> loadTask;
+            public OnlineRecognizer recognizer;
+            public bool beamSearch;                // the decoding it was created with (the first instance's settings:
+            public int beamWidth;                  // changing them later needs an app restart)
+        }
+
+        static readonly Dictionary<string, LoadedModel> s_Models = new(); // key: model folder
+
+        readonly LoadedModel m_Model;      // this instance's entry in s_Models
 
         readonly string m_ModelFolder;     // e.g. "Sherpa/zipformer-en-20M", inside StreamingAssets
         readonly int m_Threads;
@@ -76,17 +85,22 @@ namespace FurBrains
             m_TailPadding = Mathf.Max(0f, tailPadding);
             m_BeamSearch = beamSearch;
             m_BeamWidth = Mathf.Max(1, beamWidth);
+            if (!s_Models.TryGetValue(modelFolder, out m_Model))
+            {
+                m_Model = new LoadedModel();
+                s_Models[modelFolder] = m_Model;
+            }
             StartLoading(); // as early as possible, so the model is ready by the time the child talks
         }
 
-        public override bool isAvailable => s_Load != Load.Failed;
+        public override bool isAvailable => m_Model.load != Load.Failed;
 
-        public override bool isReady => s_Load != Load.Failed;
+        public override bool isReady => m_Model.load != Load.Failed;
 
-        public override string notReadyReason => $"sherpa-onnx couldn't load its model: {s_LoadError}";
+        public override string notReadyReason => $"sherpa-onnx couldn't load its model: {m_Model.loadError}";
 
         public override string description =>
-            $"sherpa-onnx {System.IO.Path.GetFileName(m_ModelFolder)}, {(s_BeamSearch ? $"beam search {s_BeamWidth}" : "greedy search")}, tail {m_TailPadding:0.##} s, " +
+            $"sherpa-onnx {System.IO.Path.GetFileName(m_ModelFolder)}, {(m_Model.beamSearch ? $"beam search {m_Model.beamWidth}" : "greedy search")}, tail {m_TailPadding:0.##} s, " +
             $"fed {m_FedSamples / (float)m_Frequency:0.00} s, behind {m_BacklogAtTap:0.00} s at the tap";
 
         public override bool wantsLiveSamples => true;
@@ -142,7 +156,7 @@ namespace FurBrains
             if (!m_Active)
                 return;
 
-            if (s_Load == Load.Failed)
+            if (m_Model.load == Load.Failed)
             {
                 FinishRecording("");
                 return;
@@ -152,10 +166,10 @@ namespace FurBrains
                 FinishRecording(""); // cancelled before sherpa ever saw the audio: nothing to wait for
                 return;
             }
-            if (s_Load != Load.Ready)
+            if (m_Model.load != Load.Ready)
                 return; // still copying or loading: the audio waits in m_Pending
 
-            m_Stream ??= s_Recognizer.CreateStream();
+            m_Stream ??= m_Model.recognizer.CreateStream();
 
             // Only touch the stream while no decode is running on the background task.
             if (m_DecodeTask != null && !m_DecodeTask.IsCompleted)
@@ -183,11 +197,11 @@ namespace FurBrains
                 m_InputFinished = true;
             }
 
-            if (!m_Discard && s_Recognizer.IsReady(m_Stream))
+            if (!m_Discard && m_Model.recognizer.IsReady(m_Stream))
             {
                 // Enough audio for the model to work on: decode on a background task. Local copies, because the
                 // task's code mustn't read fields that the main thread might change meanwhile.
-                var recognizer = s_Recognizer;
+                var recognizer = m_Model.recognizer;
                 var stream = m_Stream;
                 m_DecodeTask = Task.Run(() =>
                 {
@@ -198,7 +212,7 @@ namespace FurBrains
             else if (m_InputFinished)
             {
                 // Everything has been decoded: read the text.
-                FinishRecording(m_Discard ? "" : CleanUp(s_Recognizer.GetResult(m_Stream).Text));
+                FinishRecording(m_Discard ? "" : CleanUp(m_Model.recognizer.GetResult(m_Stream).Text));
             }
         }
 
@@ -216,41 +230,41 @@ namespace FurBrains
 
         void StartLoading()
         {
-            if (s_Load != Load.NotStarted)
+            if (m_Model.load != Load.NotStarted)
                 return;
-            s_Files = new ModelFolderCopy(m_ModelFolder, k_Files);
-            s_Load = Load.Copying;
+            m_Model.files = new ModelFolderCopy(m_ModelFolder, k_Files);
+            m_Model.load = Load.Copying;
         }
 
         void UpdateLoading()
         {
-            switch (s_Load)
+            switch (m_Model.load)
             {
                 case Load.Copying:
-                    s_Files.Update();
-                    if (!s_Files.isDone)
+                    m_Model.files.Update();
+                    if (!m_Model.files.isDone)
                         break;
-                    if (s_Files.failed)
-                        Fail(s_Files.error);
+                    if (m_Model.files.failed)
+                        Fail(m_Model.files.error);
                     else
                         StartCreatingRecognizer();
                     break;
 
                 case Load.Loading:
-                    if (!s_LoadTask.IsCompleted)
+                    if (!m_Model.loadTask.IsCompleted)
                         break;
-                    if (s_LoadTask.IsFaulted)
+                    if (m_Model.loadTask.IsFaulted)
                     {
-                        Fail(s_LoadTask.Exception?.GetBaseException().Message);
+                        Fail(m_Model.loadTask.Exception?.GetBaseException().Message);
                     }
                     else
                     {
-                        s_Recognizer = s_LoadTask.Result;
-                        s_Load = Load.Ready;
+                        m_Model.recognizer = m_Model.loadTask.Result;
+                        m_Model.load = Load.Ready;
                         Debug.Log($"[FurBrains] sherpa-onnx ready ({m_ModelFolder}, {m_Threads} thread(s), " +
-                                  $"{(s_BeamSearch ? $"beam search {s_BeamWidth}" : "greedy search")}).");
+                                  $"{(m_Model.beamSearch ? $"beam search {m_Model.beamWidth}" : "greedy search")}).");
                     }
-                    s_LoadTask = null;
+                    m_Model.loadTask = null;
                     break;
             }
         }
@@ -260,10 +274,10 @@ namespace FurBrains
             var config = OnlineRecognizerConfig.Create(); // never "new": in C# 9 that gives empty settings
             config.FeatConfig.SampleRate = k_ModelSampleRate;
             config.FeatConfig.FeatureDim = 80;
-            config.ModelConfig.Transducer.Encoder = s_Files.PathOf(k_Files[0]);
-            config.ModelConfig.Transducer.Decoder = s_Files.PathOf(k_Files[1]);
-            config.ModelConfig.Transducer.Joiner = s_Files.PathOf(k_Files[2]);
-            config.ModelConfig.Tokens = s_Files.PathOf(k_Files[3]);
+            config.ModelConfig.Transducer.Encoder = m_Model.files.PathOf(k_Files[0]);
+            config.ModelConfig.Transducer.Decoder = m_Model.files.PathOf(k_Files[1]);
+            config.ModelConfig.Transducer.Joiner = m_Model.files.PathOf(k_Files[2]);
+            config.ModelConfig.Tokens = m_Model.files.PathOf(k_Files[3]);
             config.ModelConfig.NumThreads = m_Threads;
             config.ModelConfig.Provider = "cpu";
             // Greedy search picks the single most likely word piece at each step. Modified beam search keeps the
@@ -272,18 +286,18 @@ namespace FurBrains
             config.DecodingMethod = m_BeamSearch ? "modified_beam_search" : "greedy_search";
             config.MaxActivePaths = m_BeamWidth;
             config.EnableEndpoint = 0; // tap-to-talk decides when the child has finished
-            s_BeamSearch = m_BeamSearch;
-            s_BeamWidth = m_BeamWidth;
+            m_Model.beamSearch = m_BeamSearch;
+            m_Model.beamWidth = m_BeamWidth;
 
-            s_Load = Load.Loading;
-            s_LoadTask = Task.Run(() => new OnlineRecognizer(config)); // loading the model takes a moment
+            m_Model.load = Load.Loading;
+            m_Model.loadTask = Task.Run(() => new OnlineRecognizer(config)); // loading the model takes a moment
         }
 
-        static void Fail(string reason)
+        void Fail(string reason)
         {
-            s_Load = Load.Failed;
-            s_LoadError = reason;
-            Debug.LogWarning($"[FurBrains] sherpa-onnx isn't available: {reason}");
+            m_Model.load = Load.Failed;
+            m_Model.loadError = reason;
+            Debug.LogWarning($"[FurBrains] sherpa-onnx isn't available ({m_ModelFolder}): {reason}");
         }
 
         // ---------- Text ----------

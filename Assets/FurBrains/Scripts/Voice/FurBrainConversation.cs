@@ -63,6 +63,9 @@ namespace FurBrains
             Whisper,
             /// <summary>sherpa-onnx with Moonshine tiny: record, then recognise the whole clip.</summary>
             Moonshine,
+            /// <summary>sherpa-onnx with the larger streaming Zipformer (Sherpa Large Model Folder). Added last: Unity saves
+            /// enums as numbers, so inserting it in the middle would change what existing prefabs have selected.</summary>
+            SherpaLarge,
         }
 
         [Header("Speech to text")]
@@ -70,12 +73,17 @@ namespace FurBrains
         [Tooltip("Sherpa: sherpa-onnx streaming Zipformer, recognises while the child talks (needs the model in " +
                  "StreamingAssets/Sherpa). Whisper: whisper.unity, recognises after the stop tap (needs the scene's " +
                  "Whisper Manager). Moonshine: sherpa-onnx with Moonshine tiny, recognises the whole clip after the " +
-                 "stop tap. Read when the FurBrain is summoned.")]
+                 "stop tap. Sherpa Large: the same as Sherpa with the larger Zipformer. Read when the FurBrain is summoned.")]
         Recognizer m_Recognizer = Recognizer.Sherpa;
 
         [SerializeField]
         [Tooltip("Sherpa: the model's folder inside StreamingAssets.")]
         string m_SherpaModelFolder = "Sherpa/zipformer-en-20M";
+
+        [SerializeField]
+        [Tooltip("Sherpa Large: the larger streaming Zipformer's folder inside StreamingAssets. Uses the other Sherpa " +
+                 "settings. More accurate, slower and bigger (~70 MB encoder).")]
+        string m_SherpaLargeModelFolder = "Sherpa/zipformer-en-2023-06-26";
 
         [SerializeField, Range(1, 4)]
         [Tooltip("Sherpa: processor threads it may use. 1–2 leaves cores free for AR (the same lesson as Whisper).")]
@@ -112,7 +120,8 @@ namespace FurBrains
 
         [SerializeField, Range(64, 1500)]
         [Tooltip("Smallest audio window Whisper uses (20 ms steps; 256 ≈ 5 s). Each recording gets a window sized to " +
-                 "its length, but never below this: at 128 the tiny model repeated itself. Overrides Whisper Manager's " +
+                 "its length, but never below this. Too small a window makes Whisper repeat itself: 256 still loops on " +
+                 "short clips in tests, 512 didn't (about twice the work). Overrides Whisper Manager's " +
                  "Audio Ctx, which is set per recording.")]
         int m_MinAudioCtx = 256;
 
@@ -201,21 +210,28 @@ namespace FurBrains
             // Include inactive objects, as PopupMenu does, in case the menu manager's object is switched off.
             m_MenuManager = FindAnyObjectByType<UnityEngine.XR.Templates.AR.ARTemplateMenuManager>(FindObjectsInactive.Include);
             // Polymorphism: the rest of this class only uses the SpeechRecognizer base type, whichever one this is.
-            switch (m_Recognizer)
+            m_SpeechToText = CreateRecognizer(m_Recognizer);
+            m_ActiveVoice = Application.isEditor && m_EditorVoice != null ? m_EditorVoice : m_Voice;
+        }
+
+        /// <summary>
+        /// Makes a speech recogniser of the given kind with this component's Inspector settings. Used in Awake, and by
+        /// SpeechTestRunner, which calls it on the pet prefab so test runs use exactly the settings the game uses.
+        /// </summary>
+        public SpeechRecognizer CreateRecognizer(Recognizer which)
+        {
+            switch (which)
             {
                 case Recognizer.Sherpa:
-                    m_SpeechToText = new SherpaSpeechToText(m_SherpaModelFolder, m_SherpaThreads, m_SherpaTailPadding,
-                                                            m_SherpaBeamSearch, m_SherpaBeamWidth);
-                    break;
+                case Recognizer.SherpaLarge:
+                    return new SherpaSpeechToText(which == Recognizer.SherpaLarge ? m_SherpaLargeModelFolder : m_SherpaModelFolder,
+                                                  m_SherpaThreads, m_SherpaTailPadding, m_SherpaBeamSearch, m_SherpaBeamWidth);
                 case Recognizer.Moonshine:
-                    m_SpeechToText = new MoonshineSpeechToText(m_MoonshineModelFolder, m_SherpaThreads);
-                    break;
+                    return new MoonshineSpeechToText(m_MoonshineModelFolder, m_SherpaThreads);
                 default:
-                    m_SpeechToText = new WhisperSpeechToText(FindAnyObjectByType<WhisperManager>(), m_WhisperThreads,
-                                                             m_WhisperMaxTokens, m_MinAudioCtx, m_AudioCtxMargin);
-                    break;
+                    return new WhisperSpeechToText(FindAnyObjectByType<WhisperManager>(), m_WhisperThreads,
+                                                   m_WhisperMaxTokens, m_MinAudioCtx, m_AudioCtxMargin);
             }
-            m_ActiveVoice = Application.isEditor && m_EditorVoice != null ? m_EditorVoice : m_Voice;
         }
 
         /// <summary>

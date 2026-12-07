@@ -78,7 +78,8 @@ namespace FurBrains
             $"the Whisper speech model didn't load. Check WhisperManager's Model Path (\"{(m_Whisper != null ? m_Whisper.ModelPath : "")}\") " +
             "matches a file in Assets/StreamingAssets";
 
-        public override string description => $"Whisper, audio ctx {lastAudioCtx}";
+        public override string description =>
+            $"Whisper {(m_Whisper != null ? System.IO.Path.GetFileName(m_Whisper.ModelPath) : "")}, audio ctx {lastAudioCtx}";
 
         /// <summary>True when the last recognition has finished (or none was started).</summary>
         public override bool isDone => m_Task == null || m_Task.IsCompleted;
