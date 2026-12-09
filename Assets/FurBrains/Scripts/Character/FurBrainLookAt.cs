@@ -36,6 +36,21 @@ namespace FurBrains
         Camera m_Camera;
         float m_TargetPitch;   // smoothed angle to the camera, in degrees; positive = above
         Vector3 m_FacingInHead; // which way the face points, in the head bone's own axes
+        bool m_HasTarget;       // true = look at m_Target instead of the player
+        Vector3 m_Target;
+
+        /// <summary>
+        /// Look at a point in the world (e.g. a minigame's cups on the floor) instead of the player, until
+        /// <see cref="LookAtPlayer"/> is called. Only the up/down angle changes: the body still faces the player.
+        /// </summary>
+        public void LookAt(Vector3 worldPoint)
+        {
+            m_HasTarget = true;
+            m_Target = worldPoint;
+        }
+
+        /// <summary>Go back to looking at the player (the camera), the normal behaviour.</summary>
+        public void LookAtPlayer() => m_HasTarget = false;
 
         void Awake()
         {
@@ -68,13 +83,14 @@ namespace FurBrains
                 return;
             if (m_Camera == null)
                 m_Camera = Camera.main;
-            if (m_Camera == null)
+            if (!m_HasTarget && m_Camera == null)
                 return;
 
-            // 1. Where we want to look: the angle from the head up (or down) to the camera, eased so it follows
-            //    smoothly. 1 - e^(-speed·dt) gives the same feel at any frame rate.
+            // 1. Where we want to look: the angle from the head up (or down) to the camera, or to the point set with
+            //    LookAt, eased so it follows smoothly. 1 - e^(-speed·dt) gives the same feel at any frame rate.
             var head = m_Bones[m_Bones.Count - 1];
-            var wantPitch = PitchOf(m_Camera.transform.position - head.position) + m_AngleOffset;
+            var lookPoint = m_HasTarget ? m_Target : m_Camera.transform.position;
+            var wantPitch = PitchOf(lookPoint - head.position) + m_AngleOffset;
             m_TargetPitch = Mathf.Lerp(m_TargetPitch, wantPitch, 1f - Mathf.Exp(-m_Speed * Time.deltaTime));
 
             // 2. Where the face points right now, after the animation posed the head (clips can tilt it up or down).

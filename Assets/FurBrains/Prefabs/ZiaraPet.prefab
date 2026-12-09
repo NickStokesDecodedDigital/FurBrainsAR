@@ -25,8 +25,8 @@ Transform:
   m_GameObject: {fileID: 310890202959403111}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -0.00001607727, y: 0.05153638, z: 0.029473007}
-  m_LocalScale: {x: 0.56973064, y: 0.56973064, z: 0.56973064}
+  m_LocalPosition: {x: -0.000050127506, y: 0.010668427, z: 0.047642455}
+  m_LocalScale: {x: 0.61218405, y: 0.61218405, z: 0.61218405}
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 8452439107777401454}
@@ -4881,13 +4881,13 @@ GameObject:
   - component: {fileID: 6220022318882243731}
   - component: {fileID: 3077716982258315881}
   - component: {fileID: 3101793148715764895}
+  - component: {fileID: 6169438759201985403}
   - component: {fileID: 1071669500982750291}
   - component: {fileID: 1660271106669301248}
   - component: {fileID: 4817092826347437395}
   - component: {fileID: 199535913784384339}
   - component: {fileID: 818728276725869299}
   - component: {fileID: 4238468180445786375}
-  - component: {fileID: 6169438759201985403}
   m_Layer: 0
   m_Name: ZiaraPet
   m_TagString: Untagged
@@ -4931,10 +4931,10 @@ CapsuleCollider:
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 2
-  m_Radius: 0.1510278
-  m_Height: 0.6
+  m_Radius: 0.13648954
+  m_Height: 0.5999999
   m_Direction: 1
-  m_Center: {x: 0, y: 0.34, z: 0}
+  m_Center: {x: 0, y: 0.29999995, z: -0.000000014901161}
 --- !u!114 &6220022318882243731
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -5049,9 +5049,23 @@ MonoBehaviour:
   m_BoneNames:
   - neck_x
   - head_x
-  m_MaxTilt: 35
+  m_MaxTilt: 40
   m_Speed: 4
   m_AngleOffset: 0
+  m_PointAngleOffset: 0
+--- !u!114 &6169438759201985403
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1596680960204291625}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 98cce972ce9c31a4bacfb0d4d9f1f572, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::FurBrains.FurBrainHipLock
+  m_BoneName: root_x
 --- !u!114 &1071669500982750291
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -5225,19 +5239,6 @@ MonoBehaviour:
   m_NoReply: {fileID: 0}
   m_LastHeard: 
   m_LastReply: 
---- !u!114 &6169438759201985403
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1596680960204291625}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 98cce972ce9c31a4bacfb0d4d9f1f572, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::FurBrains.FurBrainHipLock
-  m_BoneName: root_x
 --- !u!1001 &4884615469490806584
 PrefabInstance:
   m_ObjectHideFlags: 0

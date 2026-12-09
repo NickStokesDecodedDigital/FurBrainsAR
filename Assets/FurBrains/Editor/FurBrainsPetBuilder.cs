@@ -356,6 +356,8 @@ namespace FurBrains.EditorTools
 
             bounds = WorldBounds(renderers);
             character.localPosition -= new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
+            Debug.Log($"[FurBrains] Fitted the character: scale {character.localScale.x:0.####}, " +
+                      $"raised {-bounds.min.y * 100f:0.0} cm so the lowest point of her rest pose is on the floor.");
         }
 
         static void AddCollider(GameObject root, GameObject character)
@@ -369,14 +371,48 @@ namespace FurBrains.EditorTools
             capsule.center = new Vector3(bounds.center.x, bounds.center.y, bounds.center.z);
         }
 
+        /// <summary>
+        /// The box around everything the renderers actually draw, in world space.
+        /// </summary>
+        /// <remarks>
+        /// A skinned mesh's own <c>bounds</c> is a box stored when the model was imported, and it is often looser than
+        /// the mesh (the new Ziara's reached about 5 cm below her feet, so she was lifted that far and floated). So for
+        /// skinned meshes this measures the real vertices instead: <c>BakeMesh</c> skins the mesh with the bones where
+        /// they are now (the rest pose here) into a temporary Mesh, like reading back the GPU's skinning result.
+        /// </remarks>
         static Bounds WorldBounds(Renderer[] renderers)
         {
             var result = new Bounds();
             var first = true;
+            void Add(Bounds b)
+            {
+                if (first) { result = b; first = false; }
+                else result.Encapsulate(b);
+            }
+
             foreach (var r in renderers)
             {
-                if (first) { result = r.bounds; first = false; }
-                else result.Encapsulate(r.bounds);
+                if (r is SkinnedMeshRenderer skinned && skinned.sharedMesh != null)
+                {
+                    var baked = new Mesh();
+                    // useScale: true = the baked vertices are in the renderer's local space, scale included, so its
+                    // localToWorldMatrix turns them into world positions.
+                    skinned.BakeMesh(baked, true);
+                    var toWorld = skinned.transform.localToWorldMatrix;
+                    var vertices = baked.vertices;
+                    if (vertices.Length > 0)
+                    {
+                        var b = new Bounds(toWorld.MultiplyPoint3x4(vertices[0]), Vector3.zero);
+                        foreach (var v in vertices)
+                            b.Encapsulate(toWorld.MultiplyPoint3x4(v));
+                        Add(b);
+                    }
+                    Object.DestroyImmediate(baked); // a temporary Mesh: not garbage collected, so free it like delete
+                }
+                else
+                {
+                    Add(r.bounds);
+                }
             }
             return result;
         }

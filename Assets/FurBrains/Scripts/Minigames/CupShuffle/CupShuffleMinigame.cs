@@ -172,6 +172,13 @@ namespace FurBrains
         {
             m_Phase = phase;
             m_PhaseStart = Time.time;
+
+            // The FurBrain watches the cups while things happen to them, and looks up at the player when it's their
+            // turn to pick (the game ending sends her look back to the player too).
+            if (phase == Phase.Pick)
+                PetLookAtPlayer();
+            else
+                PetLookAt(transform.position + transform.forward * m_DistanceInFront); // the middle of the row
         }
 
         void StartNextSwap()

@@ -194,6 +194,24 @@ namespace FurBrains
         {
             m_Phase = phase;
             m_PhaseStart = Time.time;
+
+            // The FurBrain looks down at the pads while she plays the sequence (and while she shows the right pad
+            // after a mistake), and up at the player while it's their turn and while she cheers them on.
+            if (phase == Phase.Repeat || phase == Phase.Correct)
+                PetLookAtPlayer();
+            else
+                PetLookAt(PadsCentre());
+        }
+
+        /// <summary>The middle of the pads on the floor (their average position).</summary>
+        Vector3 PadsCentre()
+        {
+            if (m_Pads.Count == 0)
+                return transform.position + transform.forward * (petHeight * m_Distance);
+            var sum = Vector3.zero;
+            foreach (var pad in m_Pads)
+                sum += pad.position;
+            return sum / m_Pads.Count;
         }
 
         void Update()

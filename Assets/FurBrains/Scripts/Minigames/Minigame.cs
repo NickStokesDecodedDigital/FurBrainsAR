@@ -157,6 +157,33 @@ namespace FurBrains
             return Vector2.Distance(tap, centre) <= allowed;
         }
 
+        /// <summary>
+        /// The FurBrain looks down (or up) at a point, e.g. the cups while they're shuffled, until
+        /// <see cref="PetLookAtPlayer"/>. Every game goes back to looking at the player when it ends.
+        /// </summary>
+        protected void PetLookAt(Vector3 worldPoint)
+        {
+            if (FindPetLookAt())
+                m_PetLookAt.LookAt(worldPoint);
+        }
+
+        /// <summary>The FurBrain looks back at the player, e.g. when it's the player's turn.</summary>
+        protected void PetLookAtPlayer()
+        {
+            if (FindPetLookAt())
+                m_PetLookAt.LookAtPlayer();
+        }
+
+        FurBrainLookAt m_PetLookAt;
+
+        // Looked up the first time it's needed. False if the pet has gone or has no FurBrainLookAt.
+        bool FindPetLookAt()
+        {
+            if (m_PetLookAt == null && context?.petTransform != null)
+                m_PetLookAt = context.petTransform.GetComponent<FurBrainLookAt>();
+            return m_PetLookAt != null;
+        }
+
         /// <summary>Height from the FurBrain's feet to the top of its head (helmet included), from its renderers.</summary>
         static float MeasurePetHeight(Transform pet) => FurBrainBounds.Height(pet);
 
@@ -168,6 +195,7 @@ namespace FurBrains
             if (!isRunning)
                 return; // already finished: ignore a second call
             isRunning = false;
+            PetLookAtPlayer(); // whatever the game had her looking at, she looks back at the player
             OnFinished(result);
             finished?.Invoke(result);
         }

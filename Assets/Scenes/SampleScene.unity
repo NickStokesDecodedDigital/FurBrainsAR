@@ -9707,7 +9707,7 @@ MonoBehaviour:
   m_MenuManager: {fileID: 2099970472}
   m_CloseAfterBuying: 0
   m_PetExpression:
-  - O
+  - AA
 --- !u!114 &1262986099
 MonoBehaviour:
   m_ObjectHideFlags: 0
