@@ -19,20 +19,25 @@ namespace FurBrains.EditorTools
     /// ZiaraPet                 XRSimpleInteractable, CapsuleCollider, FurBrainPet
     /// └─ Model                scaled to toy size, rotated to face the root's +Z (the spawner points +Z at the
     ///    │                     camera), offset so the feet are at y = 0
-    ///    └─ Ziara              nested Ziara.prefab (Animator, FurBrainFace, all mesh parts), left untouched
+    ///    └─ ZiaraM2            nested character prefab (Animator, FurBrainFace, mesh), left untouched
     /// </code>
-    /// Ziara.prefab is <i>nested</i>, not copied, so rebuilding Ziara with the character builder flows through.
+    /// The character prefab is <i>nested</i>, not copied, so rebuilding it with the character builder flows through.
     /// Re-run this tool after changing it; it overwrites the generated assets in place (same GUIDs, so scene
     /// references such as the ObjectSpawner's prefab list stay valid). Inspector choices on the previous prefab's
-    /// FurBrainPet, FurBrainMood, FurBrainLookAt, FurBrainSpeech, FurBrainComment, the voices and FurBrainConversation
+    /// FurBrainPet, FurBrainMood, FurBrainLookAt, FurBrainHipLock, FurBrainSpeech, FurBrainComment, the voices and FurBrainConversation
     /// (animations, expressions, mood bands, tilt, lip sync, comment lines, voice settings) are carried over.
     /// </remarks>
     public static class FurBrainsPetBuilder
     {
-        const string k_CharacterPrefab = "Assets/FurBrains/Models/Ziara/Ziara.prefab";
-        const string k_WaveClipFbx = "Assets/FurBrains/Animation/Clips/Waving_1__UE.FBX";
-        // Placeholder idle until we pick one of the real idles in Animation/Clips/Idle/.
-        const string k_IdleClipFbx = "Assets/FurBrains/Animation/Clips/Thinking_UE.FBX";
+        // The new Ziara (one mesh from Unreal's M2 project, her own skeleton). The old armoured Ziara is still in
+        // Models/Ziara/Ziara.prefab: point this back at it (and the clips at Animation/Clips/) to switch back.
+        const string k_CharacterPrefab = "Assets/FurBrains/Models/ZiaraM2/ZiaraM2.prefab";
+        // Starting clips on a first build only (a rebuild keeps the previous prefab's choices). The old shared clips
+        // in Animation/Clips/ are keyed to the Mannequin skeleton's bone names, so they don't move the new Ziara.
+        const string k_WaveClipFbx = "Assets/FurBrains/Models/ZiaraM2/Animations/NEW_A_Ziara_Hop.FBX";
+        // NEW_A_Ziara_Idle (Unreal "Ziara_v8", like Walk and Run) stands her hips ~12 cm off the spot the Hop and her
+        // rest pose use; FurBrainHipLock holds them in place. A_Ziara_Idle (the older V5 idle) is already aligned.
+        const string k_IdleClipFbx = "Assets/FurBrains/Models/ZiaraM2/Animations/NEW_A_Ziara_Idle.FBX";
 
         const string k_ControllerPath = "Assets/FurBrains/Animation/FurBrainBasic.controller";
         const string k_FurMaterialPath = "Assets/FurBrains/Models/Ziara/Materials/M_Ziara_Fur.mat";
@@ -245,6 +250,7 @@ namespace FurBrains.EditorTools
                 // Mood before pet: FurBrainPet looks up FurBrainMood in Awake (either order works, this reads clearer).
                 var mood = root.AddComponent<FurBrainMood>();
                 var lookAt = root.AddComponent<FurBrainLookAt>(); // neck/head tilt toward the player's height
+                var hipLock = root.AddComponent<FurBrainHipLock>(); // hips stay on one spot across clips
                 var speech = root.AddComponent<FurBrainSpeech>(); // voice lines + mouth moving with them
                 var pet = root.AddComponent<FurBrainPet>();
                 var comment = root.AddComponent<FurBrainComment>(); // "I'm hungry" / "let's play" when needs are low
@@ -261,6 +267,7 @@ namespace FurBrains.EditorTools
                 // ...replaced by whatever you set on the previous prefab, so rebuilding keeps your choices.
                 KeepSettings(previous, mood);
                 KeepSettings(previous, lookAt);
+                KeepSettings(previous, hipLock);
                 KeepSettings(previous, speech);
                 KeepSettings(previous, pet);
                 KeepSettings(previous, comment);

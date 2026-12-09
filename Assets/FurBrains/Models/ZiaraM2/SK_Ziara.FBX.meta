@@ -3,9 +3,14 @@ guid: 8dbca920de511f6428c4d0bf6df6b8b8
 ModelImporter:
   serializedVersion: 24300
   internalIDToNameTable: []
-  externalObjects: {}
+  externalObjects:
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: M_Ziara_M2
+    second: {fileID: 2100000, guid: ee1bf702171108247baf12f56940d812, type: 2}
   materials:
-    materialImportMode: 0
+    materialImportMode: 2
     materialName: 0
     materialSearch: 1
     materialLocation: 1

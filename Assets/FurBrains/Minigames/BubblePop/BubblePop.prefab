@@ -63,7 +63,7 @@ MonoBehaviour:
   m_MinTapRadiusFraction: 0.06
   m_SpawnHeight: 0.7
   m_PetExpression:
-  - O
+  - OH
   m_PopSound: {fileID: 6418180475301049370, guid: 4bd99a3a84fa1e8499c21590660e0c22, type: 2}
   m_GoldenPopSound: {fileID: 8300000, guid: e678cf7e7847ccd46bfac617471133d3, type: 3}
   m_PopDroplets: 10
