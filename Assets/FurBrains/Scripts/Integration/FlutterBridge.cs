@@ -15,13 +15,14 @@ namespace FurBrains
     /// the plugin's <c>SendToFlutter.Send</c>. Every message carries the current coins and needs (food = hunger,
     /// fun = play, both 0..1). Types: "ready" once at start, "coins" when the balance changes, "needs" when food or
     /// fun has changed by at least 1 % (and when the app is paused), "exit" when the player presses the exit button,
-    /// "ask" with a <c>text</c> field when the child has said something to the FurBrain (FurBrainConversation).
+    /// "chat" with <c>id</c> and <c>text</c> fields when the child has said something to the FurBrain
+    /// (FurBrainConversation; the "relayed" option of the server's AR Pet Chat API).
     /// </item>
     /// <item><b>Flutter → Unity:</b> Flutter calls e.g. <c>sendToUnity("FurBrains Game", "SetNeeds",
     /// '{"food":0.3,"fun":0.75}')</c>, which runs the public method of that name below. Unity finds it by name at
     /// runtime (like looking up a function pointer in a table by its string name), so these methods must stay
-    /// public, take one string, and keep their names. Methods: SetNeeds, AddCoins, and Reply / ReplyFailed (the
-    /// server's answer to an "ask").</item>
+    /// public, take one string, and keep their names. Methods: SetNeeds, AddCoins, and ChatReply (the
+    /// server's answer to a "chat"; the older Reply / ReplyFailed are kept for the FlutterHost test app).</item>
     /// </list>
     /// In the Editor, <c>SendToFlutter.Send</c> only logs to the Console. In a normal APK built straight from Unity
     /// (no Flutter app around it) the plugin's Java side is missing and the call throws, so the first failure switches
@@ -53,6 +54,9 @@ namespace FurBrains
         float m_SentFood = -1f;
         float m_SentFun = -1f;
 
+        int m_ChatCount;     // numbers the "chat" lines: t-1, t-2…
+        string m_LastChatId; // the newest line's id: replies to older lines are ignored
+
         /// <summary>
         /// The shape of every message sent to Flutter. JsonUtility turns its public fields into JSON
         /// (e.g. {"type":"coins","coins":120,"food":0.3,"fun":0.75}). [Serializable] marks it as convertible, like a
@@ -65,7 +69,8 @@ namespace FurBrains
             public int coins;
             public float food;
             public float fun;
-            public string text; // only used by "ask" (what the child said); empty otherwise
+            public string id;   // only used by "chat": a name for this line, sent back with its reply
+            public string text; // only used by "chat" (what the child said); empty otherwise
         }
 
         /// <summary>What Flutter sends to <see cref="Reply"/>: the server's answer.</summary>
@@ -73,6 +78,18 @@ namespace FurBrains
         class ReplyMessage
         {
             public string text;
+        }
+
+        /// <summary>
+        /// What Flutter sends to <see cref="ChatReply"/>: <c>{"id":"t-3","text":"…","emotion":"happy","status":"ok"}</c>.
+        /// </summary>
+        [Serializable]
+        class ChatReplyMessage
+        {
+            public string id;      // the id of the "chat" line this answers
+            public string text;    // what the FurBrain says (may be empty on purpose)
+            public string emotion; // happy, curious, surprised, thinking, loving, sleepy, sad, confused, cool, neutral
+            public string status;  // ok, rest_time, unavailable or error
         }
 
         /// <summary>What Flutter sends to <see cref="SetNeeds"/>: food and fun as 0..1.</summary>
@@ -173,14 +190,49 @@ namespace FurBrains
 
         /// <summary>
         /// Asks the FurBrains server (through the parent app) to reply to what the child said, as
-        /// <c>{"type":"ask","text":"…", …}</c>. The parent app answers by calling <see cref="Reply"/> or
-        /// <see cref="ReplyFailed"/>. Returns false when there's no Flutter app to ask.
+        /// <c>{"type":"chat","id":"t-3","text":"…", …}</c>. The parent app answers by calling <see cref="ChatReply"/>
+        /// with the same id. Returns false when there's no Flutter app to ask.
         /// </summary>
-        public bool Ask(string text) => Send("ask", text);
+        public bool Ask(string text)
+        {
+            m_ChatCount++;
+            m_LastChatId = "t-" + m_ChatCount;
+            return Send("chat", text, m_LastChatId);
+        }
 
         /// <summary>
-        /// Called from Flutter with the server's reply, as JSON <c>{"text":"…"}</c> (plain text also works). Passed on
-        /// to FurBrainConversation, which has Ziara say it.
+        /// Called from Flutter with the server's reply to a "chat" line, as JSON
+        /// <c>{"id":"t-3","text":"…","emotion":"happy","status":"ok"}</c>. A reply to an older line (its id isn't the
+        /// newest one sent) is ignored, so an old answer never plays over a new question. Passed on to
+        /// FurBrainConversation, which has Ziara say it.
+        /// </summary>
+        public void ChatReply(string json)
+        {
+            ChatReplyMessage reply;
+            try
+            {
+                reply = JsonUtility.FromJson<ChatReplyMessage>(json);
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[FurBrains] FlutterBridge.ChatReply: couldn't read \"{json}\" ({e.Message}).", this);
+                return;
+            }
+            if (reply == null)
+                return;
+            if (!string.IsNullOrEmpty(reply.id) && reply.id != m_LastChatId)
+            {
+                Debug.Log($"[FurBrains] Ignored a reply to an older line ({reply.id}).", this);
+                return;
+            }
+            var conversation = SummonedConversation();
+            if (conversation != null)
+                conversation.OnReply(reply.text, reply.emotion, reply.status);
+        }
+
+        /// <summary>
+        /// Older reply method, kept for the FlutterHost test app: the server's reply as JSON <c>{"text":"…"}</c>
+        /// (plain text also works), treated as status "ok" with no emotion.
         /// </summary>
         public void Reply(string json)
         {
@@ -199,10 +251,13 @@ namespace FurBrains
             }
             var conversation = SummonedConversation();
             if (conversation != null)
-                conversation.OnReply(text);
+                conversation.OnReply(text, "", "ok");
         }
 
-        /// <summary>Called from Flutter when it couldn't get a reply (no network, server error…), with a reason.</summary>
+        /// <summary>
+        /// Older failure method, kept for the FlutterHost test app (the parent app now sends a ChatReply with status
+        /// "error" instead): it couldn't get a reply (no network, server error…), with a reason.
+        /// </summary>
         public void ReplyFailed(string reason)
         {
             var conversation = SummonedConversation();
@@ -218,7 +273,7 @@ namespace FurBrains
             return m_Summoner.summoned.GetComponent<FurBrainConversation>();
         }
 
-        bool Send(string type, string text = "")
+        bool Send(string type, string text = "", string id = "")
         {
             if (s_NoHost)
                 return false;
@@ -229,6 +284,7 @@ namespace FurBrains
                 coins = m_Wallet != null ? m_Wallet.coins : 0,
                 food = m_Needs != null ? m_Needs.hungerNormalized : 0f,
                 fun = m_Needs != null ? m_Needs.playNormalized : 0f,
+                id = id,
                 text = text,
             };
             m_SentFood = message.food;

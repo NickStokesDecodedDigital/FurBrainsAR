@@ -5052,7 +5052,6 @@ MonoBehaviour:
   m_MaxTilt: 40
   m_Speed: 4
   m_AngleOffset: 0
-  m_PointAngleOffset: 0
 --- !u!114 &6169438759201985403
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -5139,7 +5138,7 @@ MonoBehaviour:
   m_EatSound: {fileID: 6418180475301049370, guid: 1959e6f8f07f82242aa947f272341035, type: 2}
   m_EatBurst: {fileID: 5379032937146369789}
   m_EatCrumbs: 16
-  m_EatBurstHeight: 0.6
+  m_EatBurstHeight: 0.7
   m_SummonExpression:
   - Laugh
   m_TapExpression:
@@ -5234,7 +5233,8 @@ MonoBehaviour:
   m_MaxRecordSeconds: 15
   m_MinRecordSeconds: 0.4
   m_ReplyTimeout: 20
-  m_ThinkingExpression: []
+  m_ThinkingExpression:
+  - PP
   m_DidntCatchThat: {fileID: 0}
   m_NoReply: {fileID: 0}
   m_LastHeard: 

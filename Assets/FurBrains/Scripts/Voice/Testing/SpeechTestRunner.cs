@@ -14,8 +14,7 @@ namespace FurBrains
     /// the Unity project, so recordings never end up in the app or the repository.
     /// </summary>
     /// <remarks>
-    /// <b>Setup:</b> put this on a GameObject in a test scene (with a Whisper Manager on the same scene if Whisper is
-    /// in the list), drag the pet prefab into <c>Settings From</c>, set <c>Test Folder</c>, press Play. Progress shows
+    /// <b>Setup:</b> put this on a GameObject in a test scene, drag the pet prefab into <c>Settings From</c>, set <c>Test Folder</c>, press Play. Progress shows
     /// in the Inspector; when each recogniser finishes, its summary goes to the Console and a spreadsheet
     /// (<c>results_&lt;recogniser&gt;_&lt;time&gt;.csv</c>) plus <c>results_summary.txt</c> are written into the test folder.
     ///
@@ -76,7 +75,7 @@ namespace FurBrains
         [Tooltip("Recognisers to test, one after another.")]
         FurBrainConversation.Recognizer[] m_Recognizers =
             { FurBrainConversation.Recognizer.Moonshine, FurBrainConversation.Recognizer.Sherpa,
-              FurBrainConversation.Recognizer.SherpaLarge, FurBrainConversation.Recognizer.Whisper };
+              FurBrainConversation.Recognizer.SherpaLarge };
 
         [SerializeField, Min(0)]
         [Tooltip("Only clips from speakers at least this old (clips with no age are always included).")]
@@ -189,6 +188,13 @@ namespace FurBrains
                 return;
             }
             m_Kind = m_Recognizers[m_RecognizerIndex];
+            if (!Enum.IsDefined(typeof(FurBrainConversation.Recognizer), m_Kind))
+            {
+                // A recogniser that no longer exists (e.g. Whisper, still listed in an older scene): skip it.
+                Debug.Log($"[FurBrains] Speech test: skipping recogniser {(int)m_Kind}, which no longer exists.", this);
+                StartNextRecognizer();
+                return;
+            }
             m_Recognizer = m_SettingsFrom.CreateRecognizer(m_Kind);
             m_Rows = new List<Row>();
             m_ClipIndex = 0;

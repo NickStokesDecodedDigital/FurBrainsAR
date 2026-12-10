@@ -5,16 +5,15 @@ using UnityEngine;
 namespace FurBrains
 {
     /// <summary>
-    /// Turns the child's speech into text on the phone with sherpa-onnx and the Moonshine tiny English model. Like
-    /// Whisper (and unlike the streaming Zipformer) it waits for the whole recording and recognises it in one go, so
+    /// Turns the child's speech into text on the phone with sherpa-onnx and the Moonshine tiny English model. Unlike
+    /// the streaming Zipformer, it waits for the whole recording and recognises it in one go, so
     /// every word is heard together with the words around it, including the first one.
     /// </summary>
     /// <remarks>
     /// <b>One recording:</b> nothing happens while the child talks (<see cref="SpeechRecognizer.wantsLiveSamples"/> is
-    /// false, as for Whisper). At <see cref="End"/> the whole recording goes to a background task that creates a
+    /// false). At <see cref="End"/> the whole recording goes to a background task that creates a
     /// sherpa "offline stream" (offline here means "whole clip", not "no internet": everything runs on the phone),
-    /// hands it all the samples, decodes and reads the text. <see cref="Update"/> polls that task, like
-    /// <see cref="WhisperSpeechToText"/> does.
+    /// hands it all the samples, decodes and reads the text. <see cref="Update"/> polls that task each frame.
     ///
     /// <b>Loaded once per app run</b> into <c>static</c> fields, like <see cref="SherpaSpeechToText"/>: the model files
     /// are copied out of the app on Android (<see cref="ModelFolderCopy"/>), then the recogniser is created on a

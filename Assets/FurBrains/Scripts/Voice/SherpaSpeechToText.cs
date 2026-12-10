@@ -8,7 +8,7 @@ namespace FurBrains
 {
     /// <summary>
     /// Turns the child's speech into text on the phone with sherpa-onnx and a small streaming Zipformer model. Unlike
-    /// Whisper it works on the audio <b>while the child is still talking</b>, so when they tap stop only the last
+    /// Moonshine it works on the audio <b>while the child is still talking</b>, so when they tap stop only the last
     /// moment is left to recognise.
     /// </summary>
     /// <remarks>
@@ -74,7 +74,7 @@ namespace FurBrains
         float m_BacklogAtTap;              // seconds of audio not yet handed to sherpa at the stop tap (testing aid)
 
         /// <param name="modelFolder">The model's folder inside StreamingAssets.</param>
-        /// <param name="threads">Processor threads sherpa may use (1–2 leaves cores for AR, as with Whisper).</param>
+        /// <param name="threads">Processor threads sherpa may use (1–2 leaves cores for AR).</param>
         /// <param name="tailPadding">Seconds of silence added after the recording, so the last word is recognised.</param>
         /// <param name="beamSearch">True: modified beam search (keeps several guesses), false: greedy search (one).</param>
         /// <param name="beamWidth">How many guesses the beam search keeps at once.</param>

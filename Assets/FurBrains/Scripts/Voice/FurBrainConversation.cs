@@ -1,6 +1,5 @@
 using UnityEngine;
 using UnityEngine.Audio;
-using Whisper;
 #if UNITY_ANDROID && !UNITY_EDITOR
 using UnityEngine.Android;
 #endif
@@ -15,9 +14,9 @@ namespace FurBrains
     /// <remarks>
     /// <b>On the pet</b> because the voice belongs to the character: each character prefab brings its own
     /// TextToSpeech voices (Ziara's official voice later, a different one for another character). The heavy, shared
-    /// parts stay in the scene and are looked up in Awake (the pet is spawned at runtime, so they can't be dragged in):
-    /// whisper.unity's <c>WhisperManager</c> (the speech model loads once at start-up, not on every summon) and
-    /// <c>FlutterBridge</c>. The bridge and the record button find this component through
+    /// parts are shared across summons: the speech recognisers load their models once per app run (statics), and
+    /// <c>FlutterBridge</c> stays in the scene and is looked up in Awake (the pet is spawned at runtime, so it can't be
+    /// dragged in). The bridge and the record button find this component through
     /// <c>FurBrainSummoner.summoned</c>.
     ///
     /// <b>One conversation turn</b>, as a simple state machine (an enum plus a switch in Update):
@@ -26,12 +25,14 @@ namespace FurBrains
     /// </code>
     /// <list type="bullet">
     /// <item><b>Recording:</b> VoiceRecorder (microphone into memory only); the newest samples are also fed to the
-    /// speech recogniser every frame (sherpa-onnx works on them straight away; Whisper waits for the whole clip).</item>
-    /// <item><b>Transcribing:</b> a <see cref="SpeechRecognizer"/> (sherpa-onnx or Whisper, picked by
-    /// <c>Recognizer</c>; both on the phone) finishes the text. Nothing understood → the optional
+    /// speech recogniser every frame (the streaming Zipformer works on them straight away; Moonshine waits for the
+    /// whole clip).</item>
+    /// <item><b>Transcribing:</b> a <see cref="SpeechRecognizer"/> (sherpa-onnx's Zipformer or Moonshine, picked by
+    /// <c>Recognizer</c>; all on the phone) finishes the text. Nothing understood → the optional
     /// <c>Didn't Catch That</c> line, back to Idle.</item>
-    /// <item><b>WaitingForReply:</b> FlutterBridge.Ask sends <c>{"type":"ask","text":…}</c>; the parent app asks the
-    /// server and calls back FlutterBridge.Reply → <see cref="OnReply"/>. Without a parent app (Editor, plain APK) a
+    /// <item><b>WaitingForReply:</b> FlutterBridge.Ask sends <c>{"type":"chat","id":…,"text":…}</c>; the parent app
+    /// asks the server and calls back FlutterBridge.ChatReply → <see cref="OnReply"/> with the reply's text, emotion
+    /// and status. Without a parent app (Editor, plain APK) a
     /// stand-in reply "You said: …" is used, so the whole loop can be tested. Gives up after <c>Reply Timeout</c>.</item>
     /// <item><b>Speaking:</b> the TextToSpeech voice makes a clip, FurBrainSpeech says it; Idle once she's finished.</item>
     /// </list>
@@ -54,26 +55,27 @@ namespace FurBrains
                  "(e.g. this pet's Test Clip Text To Speech component).")]
         TextToSpeech m_EditorVoice;
 
-        /// <summary>Which speech recogniser to use.</summary>
+        /// <summary>
+        /// Which speech recogniser to use. The numbers are written out because Unity saves enums as numbers in scenes
+        /// and prefabs: 1 was Whisper (removed on 2026-12-10), and renumbering the rest would change what existing
+        /// prefabs have selected. A saved 1 now falls back to Moonshine.
+        /// </summary>
         public enum Recognizer
         {
             /// <summary>sherpa-onnx with a streaming Zipformer: works while the child talks.</summary>
-            Sherpa,
-            /// <summary>whisper.unity: record, then recognise the whole clip.</summary>
-            Whisper,
+            Sherpa = 0,
             /// <summary>sherpa-onnx with Moonshine tiny: record, then recognise the whole clip.</summary>
-            Moonshine,
-            /// <summary>sherpa-onnx with the larger streaming Zipformer (Sherpa Large Model Folder). Added last: Unity saves
-            /// enums as numbers, so inserting it in the middle would change what existing prefabs have selected.</summary>
-            SherpaLarge,
+            Moonshine = 2,
+            /// <summary>sherpa-onnx with the larger streaming Zipformer (Sherpa Large Model Folder).</summary>
+            SherpaLarge = 3,
         }
 
         [Header("Speech to text")]
         [SerializeField]
         [Tooltip("Sherpa: sherpa-onnx streaming Zipformer, recognises while the child talks (needs the model in " +
-                 "StreamingAssets/Sherpa). Whisper: whisper.unity, recognises after the stop tap (needs the scene's " +
-                 "Whisper Manager). Moonshine: sherpa-onnx with Moonshine tiny, recognises the whole clip after the " +
-                 "stop tap. Sherpa Large: the same as Sherpa with the larger Zipformer. Read when the FurBrain is summoned.")]
+                 "StreamingAssets/Sherpa). Moonshine: sherpa-onnx with Moonshine tiny, recognises the whole clip after " +
+                 "the stop tap. Sherpa Large: the same as Sherpa with the larger Zipformer. Read when the FurBrain is " +
+                 "summoned.")]
         Recognizer m_Recognizer = Recognizer.Sherpa;
 
         [SerializeField]
@@ -86,7 +88,8 @@ namespace FurBrains
         string m_SherpaLargeModelFolder = "Sherpa/zipformer-en-2023-06-26";
 
         [SerializeField, Range(1, 4)]
-        [Tooltip("Sherpa: processor threads it may use. 1–2 leaves cores free for AR (the same lesson as Whisper).")]
+        [Tooltip("Sherpa: processor threads it may use. 1–2 leaves cores free for AR (more threads wait on each " +
+                 "other while AR uses the cores).")]
         int m_SherpaThreads = 2;
 
         [SerializeField, Range(0f, 1.5f)]
@@ -107,33 +110,9 @@ namespace FurBrains
         [Tooltip("Moonshine: the model's folder inside StreamingAssets. Uses Sherpa Threads.")]
         string m_MoonshineModelFolder = "Sherpa/moonshine-tiny-en";
 
-        [SerializeField, Range(1, 8)]
-        [Tooltip("Processor threads Whisper may use. Its default is 4, but on a phone AR tracking and rendering need " +
-                 "cores too, and Whisper's threads then wait on each other (one Galaxy S7 test swung from 2 s to 60 s). " +
-                 "2 is a safe start; try 3 on faster phones.")]
-        int m_WhisperThreads = 2;
-
-        [SerializeField, Range(16, 224)]
-        [Tooltip("Most text pieces (tokens: roughly syllables or short words) Whisper may produce per recording. Stops " +
-                 "a rare runaway repeating result early. 64 ≈ 40–50 words, plenty for a child's sentence.")]
-        int m_WhisperMaxTokens = 64;
-
-        [SerializeField, Range(64, 1500)]
-        [Tooltip("Smallest audio window Whisper uses (20 ms steps; 256 ≈ 5 s). Each recording gets a window sized to " +
-                 "its length, but never below this. Too small a window makes Whisper repeat itself: 256 still loops on " +
-                 "short clips in tests, 512 didn't (about twice the work). Overrides Whisper Manager's " +
-                 "Audio Ctx, which is set per recording.")]
-        int m_MinAudioCtx = 256;
-
-        [SerializeField, Min(0f)]
-        [Tooltip("Seconds added to a recording's length when sizing Whisper's audio window, so the end of the speech " +
-                 "is never cut off.")]
-        float m_AudioCtxMargin = 1f;
-
         [Header("Timing")]
         [SerializeField, Min(1)]
-        [Tooltip("Recording stops by itself after this many seconds. Keep it at or below what Whisper Manager's Audio " +
-                 "Ctx covers (512 ≈ 10 s, 0 = 30 s).")]
+        [Tooltip("Recording stops by itself after this many seconds.")]
         int m_MaxRecordSeconds = 15;
 
         [SerializeField, Min(0f)]
@@ -148,7 +127,32 @@ namespace FurBrains
         [SerializeField]
         [Tooltip("Blend shapes held while she's working out her reply: from the moment the child stops recording until " +
                  "she starts speaking (see FurBrainMood for Ziara's shape names). Empty = no thinking face.")]
-        string[] m_ThinkingExpression = { "Contempt" };
+        string[] m_ThinkingExpression = { "PP" };
+
+        /// <summary>
+        /// One row of the emotion table: the server's emotion name (e.g. "happy") and the blend shapes shown for it
+        /// while she says the reply. [Serializable] makes it editable as a row in the Inspector (like a POD struct).
+        /// </summary>
+        [System.Serializable]
+        public class EmotionFace
+        {
+            [Tooltip("The server's emotion: happy, curious, surprised, thinking, loving, sleepy, sad, confused, cool " +
+                     "or neutral.")]
+            public string emotion;
+
+            [Tooltip("Blend shapes shown while she says a reply with that emotion (see FurBrainMood).")]
+            public string[] shapes;
+        }
+
+        [SerializeField]
+        [Tooltip("The face she makes while saying a reply, by the reply's emotion. Emotions not listed (or with no " +
+                 "shapes) keep her current mood face.")]
+        EmotionFace[] m_EmotionFaces =
+        {
+            new EmotionFace { emotion = "happy", shapes = new[] { "Smile" } },
+            new EmotionFace { emotion = "loving", shapes = new[] { "Smile" } },
+            new EmotionFace { emotion = "cool", shapes = new[] { "Smile" } },
+        };
 
         [Header("Lines")]
         [SerializeField]
@@ -158,6 +162,16 @@ namespace FurBrains
         [SerializeField]
         [Tooltip("Optional line when no reply came (timeout or error), e.g. \"Hmm, my brain is sleepy. Try again?\"")]
         AudioResource m_NoReply;
+
+        [SerializeField]
+        [Tooltip("Optional line when the server says it's rest time (outside the child's play hours, a break, or out " +
+                 "of play time) and sends no words of its own, e.g. a yawn and \"I'm sleepy, let's talk later!\"")]
+        AudioResource m_RestTimeLine;
+
+        [SerializeField]
+        [Tooltip("Optional line when the server says talking is unavailable (a parent switched AI off, no consent, or " +
+                 "the child isn't active) and sends no words of its own, e.g. \"Let's play a game instead!\"")]
+        AudioResource m_UnavailableLine;
 
         [Header("Testing (read only)")]
         [SerializeField]
@@ -175,11 +189,12 @@ namespace FurBrains
         FlutterBridge m_Bridge;
         MinigameRunner m_Runner;    // a game starting cancels the conversation
         UnityEngine.XR.Templates.AR.ARTemplateMenuManager m_MenuManager; // owns the food menu
-        SpeechRecognizer m_SpeechToText; // Sherpa or Whisper, chosen in Awake
+        SpeechRecognizer m_SpeechToText; // Sherpa or Moonshine, chosen in Awake
         TextToSpeech m_ActiveVoice; // m_Voice on the phone, m_EditorVoice in the Editor
         State m_State = State.Idle;
         float m_ReplyDeadline;      // Time.time at which we stop waiting for a reply
         bool m_ReplySaid;           // in Speaking: the clip has been handed to FurBrainSpeech
+        string[] m_ReplyFace;       // in Speaking: the shapes for the reply's emotion, or null
         float m_StageStart;         // real time the current stage began, for the timing logs
 
         /// <summary>Where the conversation is up to (the record button reads this every frame).</summary>
@@ -190,7 +205,7 @@ namespace FurBrains
 
         /// <summary>
         /// True when a new recording can start: idle, no menu open, no minigame running, and no cancelled recognition
-        /// still finishing in the background (Whisper shouldn't run two at once). The record button greys out otherwise.
+        /// still finishing in the background (a recogniser shouldn't run two at once). The record button greys out otherwise.
         /// </summary>
         public bool canRecord => m_State == State.Idle && m_SpeechToText.isDone && !IsInterrupted();
 
@@ -211,7 +226,16 @@ namespace FurBrains
             m_MenuManager = FindAnyObjectByType<UnityEngine.XR.Templates.AR.ARTemplateMenuManager>(FindObjectsInactive.Include);
             // Polymorphism: the rest of this class only uses the SpeechRecognizer base type, whichever one this is.
             m_SpeechToText = CreateRecognizer(m_Recognizer);
-            m_ActiveVoice = Application.isEditor && m_EditorVoice != null ? m_EditorVoice : m_Voice;
+            //m_ActiveVoice = Application.isEditor && m_EditorVoice != null ? m_EditorVoice : m_Voice;
+
+            if (Application.isEditor && m_EditorVoice != null)
+            {
+                m_ActiveVoice = m_EditorVoice;
+            }
+            else
+            {
+                m_ActiveVoice = m_Voice;
+            }
         }
 
         /// <summary>
@@ -226,11 +250,8 @@ namespace FurBrains
                 case Recognizer.SherpaLarge:
                     return new SherpaSpeechToText(which == Recognizer.SherpaLarge ? m_SherpaLargeModelFolder : m_SherpaModelFolder,
                                                   m_SherpaThreads, m_SherpaTailPadding, m_SherpaBeamSearch, m_SherpaBeamWidth);
-                case Recognizer.Moonshine:
+                default: // Moonshine, or a value saved before Whisper was removed
                     return new MoonshineSpeechToText(m_MoonshineModelFolder, m_SherpaThreads);
-                default:
-                    return new WhisperSpeechToText(FindAnyObjectByType<WhisperManager>(), m_WhisperThreads,
-                                                   m_WhisperMaxTokens, m_MinAudioCtx, m_AudioCtxMargin);
             }
         }
 
@@ -279,7 +300,7 @@ namespace FurBrains
         void FeedNewSamples()
         {
             if (!m_SpeechToText.wantsLiveSamples)
-                return; // Whisper: don't touch the microphone until the stop tap
+                return; // Moonshine: don't touch the microphone until the stop tap
             var samples = m_Recorder.TakeNewSamples();
             if (samples != null)
                 m_SpeechToText.Feed(samples, m_Recorder.frequency);
@@ -304,7 +325,7 @@ namespace FurBrains
 
         /// <summary>
         /// Testing aid: logs the recording's length, when speech starts, how long the silence after it lasts before the
-        /// stop tap, and its peak level. A long silent tail is a known trigger for Whisper repeating itself.
+        /// stop tap, and its peak level. Silence before and after the speech makes whole-clip recognisers slower.
         /// "Speech" here simply means louder than 2 % of full scale.
         /// </summary>
         void LogRecording(float[] samples, int frequency, int channels, float seconds)
@@ -416,27 +437,62 @@ namespace FurBrains
                 return; // the parent app will call OnReply (through FlutterBridge.Reply)
 
             // No parent app around (Editor, or an APK built straight from Unity): answer with a stand-in.
-            OnReply($"You said: {text}");
+            OnReply($"You said: {text}", "happy", "ok");
         }
 
         /// <summary>
-        /// The server's reply (from the parent app, through FlutterBridge.Reply). Ignored unless we're waiting for one.
+        /// The server's reply (from the parent app, through FlutterBridge.ChatReply). Ignored unless we're waiting for
+        /// one. <paramref name="status"/> is "ok" (she answered), "error" (the parent app couldn't get an answer and
+        /// sent its own line to say), "rest_time" or "unavailable" (the server won't chat right now).
         /// </summary>
-        public void OnReply(string text)
+        public void OnReply(string text, string emotion, string status)
         {
             if (m_State != State.WaitingForReply)
                 return;
             m_LastReply = text;
-            if (string.IsNullOrWhiteSpace(text) || m_ActiveVoice == null)
+            Debug.Log($"[FurBrains] Reply ({status}, {emotion}): \"{text}\" (reply took {Elapsed()})", this);
+
+            // Words to say: say them, whatever the status (for "error" they're the parent app's "say that again?" line,
+            // for rest time the server's own way of saying so).
+            if (!string.IsNullOrWhiteSpace(text) && m_ActiveVoice != null)
             {
-                EndWithLine(m_NoReply);
+                m_StageStart = Time.realtimeSinceStartup;
+                m_ActiveVoice.Begin(text);
+                m_ReplySaid = false;
+                m_ReplyFace = FaceFor(emotion);
+                m_State = State.Speaking;
                 return;
             }
-            Debug.Log($"[FurBrains] Reply: \"{text}\" (reply took {Elapsed()})", this);
-            m_StageStart = Time.realtimeSinceStartup;
-            m_ActiveVoice.Begin(text);
-            m_ReplySaid = false;
-            m_State = State.Speaking;
+
+            // No words. The talk button stays usable either way: trying again just gets the same gentle answer.
+            switch (status)
+            {
+                case "ok":
+                    m_State = State.Idle; // she stays quiet on purpose
+                    break;
+                case "rest_time":
+                    EndWithLine(m_RestTimeLine);
+                    break;
+                case "unavailable":
+                    EndWithLine(m_UnavailableLine);
+                    break;
+                default: // "error", or something we don't know
+                    EndWithLine(m_NoReply);
+                    break;
+            }
+        }
+
+        // The Inspector's shapes for an emotion, or null if it isn't listed (then her mood face stays).
+        string[] FaceFor(string emotion)
+        {
+            if (string.IsNullOrEmpty(emotion) || m_EmotionFaces == null)
+                return null;
+            foreach (var face in m_EmotionFaces)
+            {
+                if (face != null && face.emotion == emotion && face.shapes != null && face.shapes.Length > 0)
+                    return face.shapes;
+            }
+            return null;
         }
 
         /// <summary>The parent app couldn't get a reply (through FlutterBridge.ReplyFailed).</summary>
@@ -463,6 +519,9 @@ namespace FurBrains
                 Debug.Log($"[FurBrains] Voice ready (text to speech took {Elapsed()})", this);
                 m_Speech.Say(clip);
                 m_ReplySaid = true;
+                // The reply's emotion on her face for as long as the line lasts (a reaction: it beats any held face).
+                if (m_Mood != null && m_ReplyFace != null)
+                    m_Mood.React(clip.length, m_ReplyFace);
             }
             else if (!m_Speech.isSpeaking)
             {
@@ -523,6 +582,33 @@ namespace FurBrains
         {
             if (m_State == State.Idle)
                 OnHeard("What's your favourite food?");
+        }
+
+        // Testing aids for the server's reply kinds (Play mode, on the spawned FurBrain, while she's idle): skip the
+        // microphone and the parent app, and handle a reply as if it had come through FlutterBridge.ChatReply.
+        [ContextMenu("Test: Reply ok (happy)")]
+        void TestReplyOk() => TestReply("Carrots! Crunchy ones are the best.", "happy", "ok");
+
+        [ContextMenu("Test: Reply ok, quiet on purpose")]
+        void TestReplyQuiet() => TestReply("", "neutral", "ok");
+
+        [ContextMenu("Test: Reply rest_time, no words")]
+        void TestReplyRest() => TestReply("", "sleepy", "rest_time");
+
+        [ContextMenu("Test: Reply unavailable, no words")]
+        void TestReplyUnavailable() => TestReply("", "neutral", "unavailable");
+
+        [ContextMenu("Test: Reply error (the app's line)")]
+        void TestReplyError() => TestReply("Oh no, my ears went a bit fuzzy. Can you say that again?", "neutral", "error");
+
+        void TestReply(string text, string emotion, string status)
+        {
+            if (m_State != State.Idle)
+                return;
+            m_State = State.WaitingForReply;
+            m_ReplyDeadline = Time.time + m_ReplyTimeout;
+            m_StageStart = Time.realtimeSinceStartup;
+            OnReply(text, emotion, status);
         }
     }
 }
